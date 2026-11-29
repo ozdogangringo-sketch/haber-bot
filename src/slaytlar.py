@@ -250,6 +250,87 @@ def _brans_ayiricilari(baslik: str) -> set[str]:
     return kelimeler & BRANS_VE_KATEGORI_AYIRICILARI
 
 
+def kardes_kayitlar(
+    con, haber, azami: int = KARDES_AZAMI, ozet_dahil: bool = False
+) -> list[dict]:
+    """
+    Aynı olayı işleyen DİĞER kayıtları sözlük listesi olarak döner.
+
+    `ozet_dahil=False` (varsayılan, görsel kardeş havuzu için): başlıklarda en az
+    3 ortak kelime ve ortak özel isim arar.
+    `ozet_dahil=True` (çoklu kaynak metin teyidi ve çelişki kontrolü için):
+    başlıklarda en az 2 ortak kelime + ortak özel isim varken başlık+özet toplamında
+    en az 3 ortak kelime taşıyan haberleri de (örn. Ekonomim/Habertürk kardeşliği)
+    ekler; farklı kaynaklara öncelik verir.
+    """
+    if con is None:
+        return []
+    try:
+        from . import secim
+        alanlar = haber.keys() if hasattr(haber, "keys") else haber
+        baslik = (haber["baslik_orj"] if "baslik_orj" in alanlar else None) or ""
+        ozet = ((haber["ozet_orj"] if "ozet_orj" in alanlar else None) or "")[:400]
+        haber_id = haber["id"] if "id" in alanlar else None
+        kendi_kaynak = (haber["kaynak"] if "kaynak" in alanlar else None) or ""
+    except Exception:
+        return []
+    if not baslik or haber_id is None:
+        return []
+
+    k1_b, i1_b = secim.konu_imzasi(baslik)
+    if not i1_b:
+        return []
+    k1_t, _ = secim.konu_imzasi(f"{baslik} {ozet}") if ozet_dahil else (k1_b, i1_b)
+    ayiricilar_hedef = _brans_ayiricilari(baslik)
+
+    # ⚠️ ÖNCE EŞLEŞTİR, SONRA SIRALA — tersi çalışmıyor (bkz. test_kardes_gorsel_havuzu).
+    try:
+        satirlar = con.execute(
+            """SELECT id, kaynak, agirlik, baslik_orj, ozet_orj, makale_metni, link, yayin_tarihi
+               FROM haberler
+               WHERE id != ? AND COALESCE(link,'') != ''
+                 AND cekilme_zamani > datetime('now', '-2 day')""",
+            (haber_id,),
+        ).fetchall()
+    except Exception as e:                            # noqa: BLE001
+        log.warning("kardeş haber sorgusu patladı: %s", e)
+        return []
+
+    esler = []
+    for r in satirlar:
+        r_baslik = r["baslik_orj"] or ""
+        if _brans_ayiricilari(r_baslik) != ayiricilar_hedef:
+            continue
+        k2_b, i2_b = secim.konu_imzasi(r_baslik)
+        ortak_b = secim.ortak_kelime(k1_b, k2_b)
+        kesisim_b = secim.ortak_kelime(i1_b, i2_b) if ozet_dahil else (i1_b & i2_b)
+        siki = len(ortak_b) >= 3 and bool(kesisim_b)
+        eslesme = siki
+        ortak_say = len(ortak_b)
+        if not eslesme and ozet_dahil:
+            r_ozet = (r["ozet_orj"] or "")[:400]
+            k2_t, _ = secim.konu_imzasi(f"{r_baslik} {r_ozet}")
+            ortak_t = secim.ortak_kelime(k1_t, k2_t)
+            if len(ortak_b) >= 2 and bool(kesisim_b) and len(ortak_t) >= 3:
+                eslesme = True
+                ortak_say = len(ortak_t)
+        if eslesme:
+            farkli_kaynak = 1 if (r["kaynak"] or "") != kendi_kaynak else 0
+            esler.append((
+                farkli_kaynak if ozet_dahil else 1,
+                r["agirlik"] or 0,
+                ortak_say,
+                len(kesisim_b),
+                dict(r),
+            ))
+
+    esler.sort(key=lambda x: (-x[0], -x[1], -x[2], -x[3]))
+    secilen = [kayit for _, _, _, _, kayit in esler[:azami]]
+    if secilen:
+        log.info("aynı olayın %d ek kaynağı bulundu (#%s)", len(secilen), haber_id)
+    return secilen
+
+
 def kardes_linkler(con, haber, azami: int = KARDES_AZAMI) -> list[str]:
     """
     Aynı olayı işleyen DİĞER kayıtların linkleri, kaynak ağırlığına göre.
@@ -263,57 +344,11 @@ def kardes_linkler(con, haber, azami: int = KARDES_AZAMI) -> list[str]:
     veriyor ("Resmi Gazete'de yayımlandı" iki alakasız mevzuat haberini
     eşleştiriyordu, bkz. 1j).
     """
-    if con is None:
-        return []
-    try:
-        from . import secim
-        baslik = haber["baslik_orj"] if "baslik_orj" in haber.keys() else ""
-    except Exception:
-        return []
-    if not baslik:
-        return []
-
-    k1, i1 = secim.konu_imzasi(baslik)
-    if not i1:
-        return []
-    ayiricilar_hedef = _brans_ayiricilari(baslik)
-
-    # ⚠️ ÖNCE EŞLEŞTİR, SONRA SIRALA — tersi çalışmıyor.
-    # İlk yazımda sorgu `ORDER BY agirlik DESC LIMIT 400` idi: en yüksek
-    # ağırlıklı 400 satır alınıp içinde eşleşme aranıyordu. Aynı olayın
-    # haberleri o dilimin DIŞINDA kalabiliyor. Ölçüldü — Silivri gemi
-    # çarpışmasında havuzda 1920x1080 fotoğraf vardı ama bulunamadı,
-    # yalnızca 1280x720'ye ulaşılabildi.
-    try:
-        satirlar = con.execute(
-            """SELECT baslik_orj, link, agirlik FROM haberler
-               WHERE id != ? AND COALESCE(link,'') != ''
-                 AND cekilme_zamani > datetime('now', '-2 day')""",
-            (haber["id"],),
-        ).fetchall()
-    except Exception as e:                            # noqa: BLE001
-        log.warning("kardeş haber sorgusu patladı: %s", e)
-        return []
-
-    esler = []
-    for r in satirlar:
-        r_baslik = r["baslik_orj"] or ""
-        # ⚠️ Branş/yaş/cinsiyet uyumsuzluğu kontrolü (örn. Ampute vs A Milli)
-        if _brans_ayiricilari(r_baslik) != ayiricilar_hedef:
-            continue
-        k2, i2 = secim.konu_imzasi(r_baslik)
-        ortak = secim.ortak_kelime(k1, k2)
-        kesisim = i1 & i2
-        if len(ortak) >= 3 and kesisim:
-            esler.append((len(ortak), len(kesisim), r["agirlik"] or 0, r["link"]))
-
-    # Sıralama: Önce kaynak ağırlığı (AA, TRT daha kaliteli/büyük fotoğraf koyuyor),
-    # ardından en çok ortak kelime ve ortak özel isim.
-    esler.sort(key=lambda x: (-x[2], -x[0], -x[1]))
-    linkler = [link for _, _, _, link in esler[:azami]]
-    if linkler:
-        log.info("aynı olayın %d ek kaynağı bulundu (#%s)", len(linkler), haber["id"])
-    return linkler
+    return [
+        k["link"]
+        for k in kardes_kayitlar(con, haber, azami=azami, ozet_dahil=False)
+        if k.get("link")
+    ]
 
 
 def canli_kardes_linkler(baslik: str, haric_link: str = "", azami: int = 5) -> list[str]:

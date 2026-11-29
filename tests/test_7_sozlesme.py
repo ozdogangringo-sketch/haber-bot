@@ -6600,6 +6600,124 @@ def test_red_gunlugu_ve_golge_mod() -> None:
 
 
 
+def test_coklu_kaynak_celiski_ve_tarih_sozlesmesi() -> None:
+    """
+    29 Kas 2026 Muslera 2-0 / 38 yaş vakası sonrası çoklu kaynak teyidi,
+    çelişki dedektörü, bayat biyografi / tarih çapası ve sayı yamaları.
+    ⚠️ Test tamamen çevrimdışıdır; ağa çıkmaz.
+    """
+    sys.path.insert(0, str(KOK))
+    from src import db as _db, dogrula as _d, fetch_article as _fa, generate_text as _gt, otomatik_onay as _oo, slaytlar as _sl
+
+    # 1) Türkçe kesme eki temizliği ve sorgu üretimi
+    sorgu = _fa._sorgu_kelimeleri(
+        "Yavaş'tan adaylık açıklaması: Mücadele sürüyor",
+        ek_anahtarlar=["Ankara"],
+    )
+    denetle("tan" not in sorgu.lower().split() and "Yavaş" in sorgu and "Ankara" in sorgu,
+            "fetch_article: Türkçe kesme eki atılıyor ve ek anahtar sorguya ekleniyor",
+            f"sorgu={sorgu!r}")
+
+    # 2) DB kardeş eşleştirmede özet destekli eşleşme (Muslera -> Ekonomim + AA Spor)
+    con = gecici_db()
+    con.executescript("""
+        INSERT INTO haberler (id, kaynak, agirlik, baslik_orj, ozet_orj, link, cekilme_zamani, yayin_tarihi)
+        VALUES
+          (1, 'Habertürk Spor', 7, 'Fernando Muslera futbola veda etti!',
+           '2026 Copa Libertadores finalinde Palmeiras a 2-0 yenilen Estudiantes kalecisi.',
+           'http://ht/1', datetime('now'), datetime('now')),
+          (2, 'Ekonomim', 8, 'Galatasarayın eski kalecisi Muslera, 40 yaşında futbolu bıraktı',
+           'Palmeiras a 1-0 yenildiği finalin ardından 40 yaşındaki kaleci veda etti.',
+           'http://ek/2', datetime('now'), datetime('now')),
+          (3, 'AA Spor', 8, 'Galatasarayın eski kalecisi Fernando Muslera futbolu bıraktı',
+           'Palmeiras a 1-0 yenildiği finalin ardından emekli oldu.',
+           'http://aa/3', datetime('now'), datetime('now'));
+    """)
+    hedef = con.execute("SELECT * FROM haberler WHERE id = 1").fetchone()
+    kayitlar = _sl.kardes_kayitlar(con, hedef, azami=4, ozet_dahil=True)
+    kaynak_adlari = {k["kaynak"] for k in kayitlar}
+    denetle({"Ekonomim", "AA Spor"}.issubset(kaynak_adlari),
+            "slaytlar: özet destekli kardeş araması hem AA Spor'u hem Ekonomim'i buluyor",
+            f"bulunanlar={kaynak_adlari}")
+
+    # 3) Prompt tarih çapası ve çelişki şeması
+    rendered = _gt.prompt_kur(
+        kaynak="Habertürk Spor",
+        baslik="Test başlığı",
+        metin="Test gövdesi",
+        tam_metin_var=True,
+    )
+    denetle("BUGÜNÜN TARİHİ (TSİ):" in rendered and "ÇOKLU KAYNAK ÇELİŞKİSİ" in rendered and "BAYAT BİYOGRAFİ" in rendered,
+            "generate_text: prompt tarih çapası, çoklu kaynak çelişki ve bayat biyografi kurallarını içeriyor")
+    denetle("kaynak_celiskisi" in _gt.CEVAP_SEMASI["properties"] and "kaynak_celiskisi" in _db.EK_KOLONLAR,
+            "generate_text & db: kaynak_celiskisi alanı şema ve DB kolonlarında tanımlı")
+
+    # 4) Çelişki dedektörü — hatalı azınlık skor/yaşı REDDEDER, çözülmüş doğru metni ve
+    # farklı cümledeki tarihsel skoru (Manisaspor 4-0) GEÇİRİR
+    birlesik_govde = (
+        "Estudiantes kalecisi Muslera, Libertadores finalinde Palmeiras'a 2-0 yenildikleri maç sonrası "
+        "veda etti. Galatasaray ile 550 maç oynayan 38 yaşındaki kaleci 2011-2012 sezonunda Manisaspor'u "
+        "4-0 yendikleri maçta gol atmıştı.\n\n"
+        "[ÇOKLU AJANS / KARDEŞ KAYNAK TEYİDİ]:\n"
+        "--- KAYNAK: AA Spor (ağırlık 8) ---\n"
+        "Muslera, Centenario Stadı'nda Estudiantes'in Palmeiras'a 1-0 yenildiği finalin ardından 40 yaşında futbolu bıraktı.\n\n"
+        "--- KAYNAK: Ekonomim (ağırlık 8) ---\n"
+        "40 yaşındaki Fernando Muslera, Palmeiras'a 1-0 yenildiği Libertadores Kupası finali sonrası emekli oldu."
+    )
+    taban = {
+        "id": 9001, "kaynak": "Habertürk Spor", "agirlik": 7, "kategori": "spor",
+        "baslik_orj": "Fernando Muslera futbola veda etti!",
+        "ozet_orj": "Palmeiras'a 2-0 yenilen Estudiantes kalecisi.",
+        "makale_metni": birlesik_govde,
+        "ig_baslik": "Fernando Muslera futbola veda etti",
+        "slayt_ozet": "Estudiantes formasıyla Palmeiras'a 2-0 yenildikleri final sonrası futbolu bıraktı.",
+        "detay_metni": "Fernando Muslera, Palmeiras'a 2-0 yenildikleri Libertadores finalinin ardından veda etti.",
+        "ig_caption": "38 yaşındaki kaleci, Palmeiras'a 2-0 yenildikleri final sonrası kariyerini noktaladı.",
+        "vurgu_sayi": "550", "kaynak_celiskisi": "",
+    }
+    res_hatali = _d.haberi_dogrula(taban)
+    uyari_hatali, adet_hatali = _d.turu_dogrula([taban])
+    k1_ok, k1_not = _oo.katman1_deterministik(taban)
+    denetle(not res_hatali["temiz"] and len(res_hatali["celiski_sorunlari"]) >= 2,
+            "dogrula: AA/Ekonomim (1-0, 40 yaş) ile çelişen metni (2-0, 38 yaş) yakalıyor",
+            f"res={res_hatali}")
+    denetle("🚨 ÇELİŞKİ" in uyari_hatali and adet_hatali == 1 and not k1_ok and "çelişkisi" in k1_not,
+            "turu_dogrula & otomatik_onay: çelişkiyi Telegram'da kırmızı uyarıyor ve K1'den reddediyor",
+            f"uyari={uyari_hatali!r}, k1=({k1_ok}, {k1_not!r})")
+
+    duzeltilmis = dict(
+        taban,
+        slayt_ozet="Estudiantes formasıyla Palmeiras'a 1-0 yenildikleri final sonrası futbolu bıraktı.",
+        detay_metni=(
+            "Fernando Muslera, Palmeiras'a 1-0 yenildikleri Libertadores finalinin ardından veda etti.\n\n"
+            "Tecrübeli kaleci, 2011-2012 sezonunda Manisaspor'u 4-0 yendikleri maçta penaltıdan gol atmıştı."
+        ),
+        ig_caption="40 yaşındaki kaleci, Palmeiras'a 1-0 yenildikleri final sonrası kariyerini noktaladı.",
+    )
+    res_dogru = _d.haberi_dogrula(duzeltilmis)
+    uyari_dogru, adet_dogru = _d.turu_dogrula([duzeltilmis])
+    k2_ok, k2_not = _oo.katman2_ikinci_kaynak(con, duzeltilmis, {"genel": {"tek_basina_yeterli_agirlik": 9}})
+    denetle(res_dogru["temiz"] and not res_dogru["celiski_sorunlari"] and bool(res_dogru["celiski_notu"]),
+            "dogrula: doğru skor/yaş seçildiğinde ve ayrı cümlede 4-0 geçse bile temiz geçiyor, bilgi notu sunuyor",
+            f"res={res_dogru}")
+    denetle(adet_dogru == 0 and "ℹ️ ÇOKLU KAYNAK" in uyari_dogru and k2_ok,
+            "turu_dogrula & K2: çözülmüş çelişkide hata saymıyor, gömülü kardeş kaynağı K2'de tanıyor",
+            f"uyari={uyari_dogru!r}, k2=({k2_ok}, {k2_not!r})")
+
+    # 5) 'sıfır' -> '0' ve vefat yaşı K4 yanlış alarmı yaması
+    denetle("0" in _d.sayi_esdegerleri("Hissedilen sıcaklık sıfır derece olacak."),
+            "dogrula: 'sıfır' kelimesi 0 sayısı ile eşleşiyor")
+    vefat = {
+        "ig_baslik": "Eski genel başkan 89 yaşında hayatını kaybetti",
+        "slayt_ozet": "Tecrübeli siyasetçi 89 yaşında tedavi gördüğü hastanede vefat etti.",
+        "ig_caption": "",
+    }
+    k4_ok, k4_not = _oo.katman4_riskli_kategori(vefat)
+    denetle(k4_ok,
+            "otomatik_onay: K4 '89 yaşında hayatını kaybetti' ifadesini can kaybı sayısı sanmıyor",
+            f"k4=({k4_ok}, {k4_not!r})")
+
+
 def main() -> int:
     # ⚠️ SÖZLEŞME TESTİ AĞA ÇIKMAZ. `secim.yayinlanmis_konular` artık
     # Instagram geçmişini de okuyor (mükerrer denetimi için); testte o
@@ -6705,6 +6823,7 @@ def main() -> int:
         test_uzaktan_tazele_canli_dosyaya_dokunmaz,
         test_deep_dive_iyilestirmeleri,
         test_spor_yonetimi_sozlesmesi,
+        test_coklu_kaynak_celiski_ve_tarih_sozlesmesi,
     ):
         try:
             test()

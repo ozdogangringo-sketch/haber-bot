@@ -711,13 +711,74 @@ def test_sabotaj_30_tur_icerigi_detay_urlleri_tam_entegrasyon():
     print("  ✓ Sabotaj 30: Instagram Carousel 'en az 2 görsel' şartı kadro ve maç sonu için eksiksiz doğrulandı")
 
 
+def test_sabotaj_31_api_football_askiya_alma_telegram_uyari_ve_cooldown():
+    """API-Football suspended/plan hatası döndüğünde Telegram'a 12 saat cooldown'lu uyarı gönderir, çifte istek atmaz."""
+    con = gecici_db()
+    sahte_yanit = {
+        "errors": {"access": "Your account is suspended, check on https://dashboard.api-football.com."},
+        "response": [],
+    }
+    with patch.object(fetch_kadro, "api_football_istek", return_value=sahte_yanit) as m_api, \
+         patch.object(telegram_bot, "mesaj_gonder") as m_tg:
+        rapor1 = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=True)
+        rapor2 = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=True)
+
+        # Tek taramada API'ye yalnızca 1 kez fixtures çağrısı atılmış olmalı
+        assert m_api.call_count == 2, f"Her taramada 1 çağrı beklendi, çağrı={m_api.call_count}"
+        assert "suspended" in rapor1.get("hata", "").lower()
+        assert m_tg.call_count == 1, f"12 saat içinde ikinci uyarı atılmamalıydı, çağrı={m_tg.call_count}"
+        mesaj = m_tg.call_args[0][0]
+        assert "API-FOOTBALL UYARISI" in mesaj
+        assert "suspended" in mesaj
+
+        # Hata değişirse cooldown beklemeden yeni uyarı atmalı
+        m_api.return_value = {"errors": {"plan": "Free plans do not have access"}, "response": []}
+        spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=True)
+        assert m_tg.call_count == 2
+    fetch_kadro.son_hatayi_temizle()
+    print("  ✓ Sabotaj 31: API-Football askı uyarısı ve spam önleyici cooldown doğrulandı")
+
+
+def test_sabotaj_32_api_football_duzelme_bildirimi():
+    """Aktif API-Football hatası sonrası bağlantı normale dönünce kilidi temizleyip iyileşme bildirimi gönderir."""
+    con = gecici_db()
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?)",
+        (spor_yonetimi.API_HATA_UYARI_ANAHTARI, json.dumps({"hata": "access: suspended", "zaman": datetime.now(timezone.utc).isoformat()})),
+    )
+    con.commit()
+
+    with patch.object(fetch_kadro, "api_football_istek", return_value={"errors": [], "response": []}), \
+         patch.object(telegram_bot, "mesaj_gonder") as m_tg:
+        rapor = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=True)
+        assert "hata" not in rapor
+        assert m_tg.call_count == 1
+        assert "DÜZELDİ" in m_tg.call_args[0][0]
+        kalan = con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (spor_yonetimi.API_HATA_UYARI_ANAHTARI,)).fetchone()
+        assert kalan is None
+    print("  ✓ Sabotaj 32: API-Football iyileşme bildirimi ve kilit temizliği doğrulandı")
+
+
+def test_sabotaj_33_spor_komutu_api_hata_raporlar():
+    """API-Football hata döndüğünde /spor komutu sahte 'maç yok' mesajı yerine gerçek hatayı döner."""
+    con = gecici_db()
+    sahte_yanit = {"errors": {"access": "Your account is suspended, check on https://dashboard.api-football.com."}, "response": []}
+    with patch.object(fetch_kadro, "api_football_istek", return_value=sahte_yanit):
+        rapor = spor_yonetimi.spor_durumu_raporu(con, AYARLAR_MOCK)
+        assert "API-FOOTBALL UYARISI" in rapor
+        assert "suspended" in rapor
+        assert "BUGÜN 4 BÜYÜKLERİN MAÇI YOK" not in rapor
+    fetch_kadro.son_hatayi_temizle()
+    print("  ✓ Sabotaj 33: /spor komutu API hatasında sahte 'maç yok' yerine uyarı dönüyor")
+
+
 # =============================================================================
 # ANA KOŞUCU (RUNNER)
 # =============================================================================
 
 def main() -> int:
     print("\n" + "=" * 70)
-    print("SPOR & MAÇ OTOMASYONU 30 SABOTAJ VE STRES TESTİ BAŞLATILIYOR")
+    print("SPOR & MAÇ OTOMASYONU 33 SABOTAJ VE STRES TESTİ BAŞLATILIYOR")
     print("=" * 70)
 
     testler = [
@@ -762,6 +823,9 @@ def main() -> int:
         test_sabotaj_28_coklu_thread_eszamanlilik_stres_testi,
         test_sabotaj_29_slayt_ve_tuval_olculeri_4_5_ve_9_16_kesin_oran,
         test_sabotaj_30_tur_icerigi_detay_urlleri_tam_entegrasyon,
+        test_sabotaj_31_api_football_askiya_alma_telegram_uyari_ve_cooldown,
+        test_sabotaj_32_api_football_duzelme_bildirimi,
+        test_sabotaj_33_spor_komutu_api_hata_raporlar,
     ]
 
     basarili = 0

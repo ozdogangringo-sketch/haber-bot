@@ -143,6 +143,8 @@ def katman1_deterministik(haber) -> tuple[bool, str]:
     sebep = []
     if not sonuc["kaynak_var"]:
         sebep.append("kaynak metni yok")
+    if sonuc.get("celiski_sorunlari"):
+        sebep.append(f"kaynak çelişkisi: {'; '.join(sonuc['celiski_sorunlari'][:2])}")
     if sonuc["eksik_sayilar"]:
         sebep.append(f"kaynakta olmayan sayı: {', '.join(sonuc['eksik_sayilar'][:3])}")
     if sonuc["eksik_isimler"]:
@@ -202,6 +204,13 @@ def katman2_ikinci_kaynak(con, haber, ayarlar: dict) -> tuple[bool, str]:
         # olayın 3 uzun kelimede birden buluşması pek olmuyor.
         if len(ortak) >= 3:
             return True, f"{aday['kaynak']} da doğruluyor"
+
+    # Ek teyit: üretim aşamasında makale_metni içine gömülen çoklu ajans/basın teyitleri
+    kaynaklar = dogrula._kaynak_bolumlerini_coz(haber)
+    kendi_ad = (haber["kaynak"] or "").strip()
+    diger_adlar = [ad for ad, _, _ in kaynaklar if ad and ad != kendi_ad]
+    if diger_adlar:
+        return True, f"{', '.join(dict.fromkeys(diger_adlar[:2]))} de doğruluyor"
 
     return False, (f"tek kaynak ({haber['kaynak']}, ağırlık "
                    f"{haber['agirlik']}) ve başka kaynak doğrulamıyor")
@@ -311,9 +320,13 @@ def katman4_riskli_kategori(haber) -> tuple[bool, str]:
         return True, "riskli kategori değil"
 
     # Riskli konu + sayı varsa, sayı ihtiyatlı verilmiş olmalı
-    sayilar = dogrula._sayilar(
-        f"{haber['ig_baslik'] or ''} {haber['slayt_ozet'] or ''}"
+    # ⚠️ Vefat yaşını ('89 yaşında hayatını kaybetti') can kaybı sayısıyla karıştırma
+    baslik_ozet = re.sub(
+        r"\b\d{1,3}\s*yaş[ıi]nda(?:ki)?\b", "",
+        f"{haber['ig_baslik'] or ''} {haber['slayt_ozet'] or ''}",
+        flags=re.IGNORECASE,
     )
+    sayilar = dogrula._sayilar(baslik_ozet)
     if not sayilar:
         return True, f"riskli konu ('{bulunan[0]}') ama sayı iddiası yok"
 

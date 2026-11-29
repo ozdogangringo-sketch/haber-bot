@@ -298,6 +298,8 @@ EK_KOLONLAR = {
     "detay_sablonu": "TEXT DEFAULT 'standart'",
     "sablon_verisi": "TEXT",
     "video_url": "TEXT",
+    # --- Çoklu Kaynak Teyidi & Çelişki Notu ---
+    "kaynak_celiskisi": "TEXT",
 }
 
 
@@ -474,6 +476,7 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
                gorsel_ikili      = ?,
                detay_sablonu     = COALESCE(?, detay_sablonu, 'standart'),
                sablon_verisi     = COALESCE(?, sablon_verisi),
+               kaynak_celiskisi  = ?,
                makale_metni      = COALESCE(?, makale_metni),
                durum             = 'metin_hazir',
                hata_mesaji       = NULL
@@ -513,6 +516,7 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
                 if isinstance(uretilen.get("sablon_verisi"), dict)
                 else ((uretilen.get("sablon_verisi") or "").strip() or None)
             ),
+            (uretilen.get("kaynak_celiskisi") or "").strip() or None,
             makale_metni,
             haber_id,
         ),

@@ -30,7 +30,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
+from datetime import datetime, timedelta, timezone
 
 import requests
 from dotenv import load_dotenv
@@ -151,6 +153,10 @@ CEVAP_SEMASI = {
             "enum": ["standart", "spor_kadro", "hava_durumu", "karsilastirma", "rehber_adim", "sirali_liste"],
         },
         "sablon_verisi": {"type": "string"},
+        "kaynak_celiskisi": {
+            "type": "string",
+            "description": "Kaynaklar arasında skor, yaş, tutar veya sonuç çelişkisi varsa kısa not, yoksa boş string",
+        },
     },
     "required": [
         "baslik_alternatifleri", "ig_baslik", "ig_caption", "ig_hashtag", "onem_puani",
@@ -171,6 +177,8 @@ Aşağıdaki haberi Instagram, Threads ve sosyal medya için en yüksek kalitede
 EN ÖNEMLİ KURAL — BUNU ASLA ÇİĞNEME (SIFIR HALÜSİNASYON & KONU ÇAPASI):
 1. ODAK KONU ÇAPASI (TOPIC LOCK): Haberin konusu KESİNLİKLE `[BAŞLIK]`'taki konu olmak zorundadır. Bir liderin, bakanın veya konuşmacının birden fazla konudan bahsettiği genel konuşmalarda (örneğin aynı metinde hem ihracat verileri, hem kaza, hem de kentsel dönüşüm geçiyorsa), postun başlığı, özeti ve detayları KESİNLİKLE orijinal başlıktaki konuya odaklanmalıdır. ASLA metindeki başka bir gündem maddesine kayma; başka konunun rakamlarını manşet yapma.
 2. Sadece aşağıdaki HABER METNİNDE yazan bilgileri kullan. Metinde geçmeyen hiçbir iddiayı, sayıyı, ismi, tepkiyi veya sonucu yazma. Emin değilsen o cümleyi hiç kurma. Eksik yazmak, uydurmaktan iyidir.
+3. ÇOKLU KAYNAK ÇELİŞKİSİ VE GÜVENİLİRLİK: Metin içinde `[ÇOKLU AJANS / KARDEŞ KAYNAK TEYİDİ]` veya `[GÜNCEL BASIN TEYİT BAŞLIKLARI]` bölümü varsa ve kaynaklar arasında maç skoru (ör. 2-0 vs 1-0), yaş (ör. 38 vs 40), tutar, oran veya can kaybı çelişkisi görüyorsan TEK BİR özel portalın hatalı verisini körlemesine kopyalama. Çoğunluğun ve kurumsal ajansların (AA, TRT, BBC, Reuters, Ekonomim) ortaklaştığı doğru veriyi esas al ve çelişkiyi `kaynak_celiskisi` alanına kısaca yaz (çelişki yoksa `""` bırak).
+4. BAYAT BİYOGRAFİ VE ESKİ SEZON KORUMASI: Haber portalları bazen makale sonuna önceki yıllardan kopyala-yapıştır biyografi veya eski istatistik paragrafları ekler ("bu sezon 21. hafta", geçmiş yıla ait yaş vb.). Yukarıdaki `BUGÜNÜN TARİHİ` ile ve diğer güncel kaynaklarla çelişen eski tarihli yaşı veya bayat sezon bilgisini güncel gerçekmiş gibi ASLA yazma.
 
 SAYILAR — KAYNAKTAKİ GİBİ YAZ, YUVARLAMA:
 Kaynakta "2 milyar 841 milyon lira" yazıyorsa aynen öyle yaz. "2,8 milyar" diye yuvarlama. Tarih, oran, kişi sayısı ve hedef fiyatlar için de aynı kural geçerlidir.
@@ -703,6 +711,18 @@ def _anahtarlar() -> list[tuple[str, str]]:
     return anahtarlar
 
 
+_TR_AYLAR = (
+    "", "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+)
+
+
+def _bugun_turkce() -> str:
+    """Türkiye yerel tarihini Türkçe döndürür (örn. '30 Kasım 2026')."""
+    now_tr = datetime.now(timezone.utc) + timedelta(hours=3)
+    return f"{now_tr.day} {_TR_AYLAR[now_tr.month]} {now_tr.year}"
+
+
 def prompt_kur(kaynak: str, baslik: str, metin: str, tam_metin_var: bool,
                mod: str = "normal", con=None) -> str:
     """Modele gidecek metni hazırlar."""
@@ -713,7 +733,8 @@ def prompt_kur(kaynak: str, baslik: str, metin: str, tam_metin_var: bool,
     except Exception:
         pass
 
-    return PROMPT.format(
+    tarih_satiri = f"BUGÜNÜN TARİHİ (TSİ): {_bugun_turkce()}\n\n"
+    return tarih_satiri + PROMPT.format(
         ogrenilen_kancalar=(kanca_ornekleri + "\n\n") if kanca_ornekleri else "",
         mod_talimati=MOD_TALIMATLARI.get(mod, ""),
         bilgi_uyarisi="" if tam_metin_var else AZ_BILGI_UYARISI,
@@ -910,7 +931,131 @@ def _cevabi_coz(veri: dict) -> dict:
     return sonuc
 
 
-def tek_haber_uret(haber, ayarlar: dict, mod: str = "normal") -> tuple[dict, str | None]:
+def _h_alan(haber, ad: str, varsayilan=None):
+    """sqlite3.Row veya dict üzerinden güvenli alan okur."""
+    if haber is None:
+        return varsayilan
+    try:
+        if hasattr(haber, "keys") and ad in haber.keys():
+            val = haber[ad]
+            return varsayilan if val is None else val
+    except Exception:
+        pass
+    if isinstance(haber, dict):
+        val = haber.get(ad, varsayilan)
+        return varsayilan if val is None else val
+    return varsayilan
+
+
+def _baslik_disi_anahtarlar(
+    ozet: str | None, govde: str | None, baslik: str
+) -> list[str]:
+    """
+    Başlıkta geçmeyen ama özette/giriş cümlesinde bulunan en ayırt edici
+    1-2 özel adı çıkarır (örn. Muslera başlığında 'Palmeiras', 'Estudiantes').
+    """
+    baslik_k = (baslik or "").lower()
+    kaynak_metin = f"{ozet or ''} {(govde or '')[:450]}"
+    sayac: dict[str, int] = {}
+    ilk_gorunum: dict[str, str] = {}
+    durak = {
+        "türkiye", "türk", "aralık", "kasım", "ekim", "eylül", "ocak", "şubat",
+        "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "pazartesi",
+        "salı", "çarşamba", "perşembe", "cuma", "cumartesi", "pazar", "arjantin",
+        "brezilya", "ingiltere", "almanya", "fransa", "habertürk", "anadolu",
+    }
+    for m in re.finditer(r"(?<![.!?:]\s)\b([A-ZÇĞİÖŞÜ][a-zçğıöşü]{3,})\b", kaynak_metin):
+        kelime = m.group(1)
+        kl = kelime.replace("İ", "i").lower()
+        if kl in durak or kl in baslik_k:
+            continue
+        sayac[kl] = sayac.get(kl, 0) + 1
+        ilk_gorunum.setdefault(kl, kelime)
+    sirali = sorted(sayac.items(), key=lambda x: -x[1])
+    return [ilk_gorunum[kl] for kl, _ in sirali[:2]]
+
+
+def _coklu_kaynak_teyidi_topla(
+    haber,
+    ana_govde: str | None,
+    mod: str,
+    con=None,
+) -> tuple[str | None, str | None]:
+    """
+    Seçilen haber için veritabanındaki kardeş kaynakları (AA, TRT, BBC, Ekonomim vb.)
+    ve gerekirse Google News TR RSS teyit başlıklarını toplar.
+    Döner: `(ajans_teyit_bloku, basin_teyit_bloku)`.
+    """
+    baslik = _h_alan(haber, "baslik_orj", "") or ""
+    ozet = _h_alan(haber, "ozet_orj", "") or ""
+    kendi_kaynak = _h_alan(haber, "kaynak", "") or ""
+
+    teyit_parcalari: list[str] = []
+    farkli_kaynak_sayisi = 0
+
+    if con is not None and _h_alan(haber, "id") is not None:
+        try:
+            from . import slaytlar
+            kardesler = slaytlar.kardes_kayitlar(con, haber, azami=4, ozet_dahil=True)
+        except Exception as e:
+            log.debug("kardeş teyit sorgusu hatası: %s", e)
+            kardesler = []
+
+        kazinan = 0
+        gorulen_kaynak: set[str] = {kendi_kaynak} if kendi_kaynak else set()
+        for k in kardesler:
+            k_ad = (k.get("kaynak") or "").strip()
+            k_agirlik = int(k.get("agirlik") or 0)
+            k_link = (k.get("link") or "").strip()
+            k_metin = (k.get("makale_metni") or "").strip()
+            if not k_metin and k_link and k_agirlik >= 8 and kazinan < 2:
+                try:
+                    kazinan += 1
+                    scraped = makale_metni_cek(k_link, baslik, zaman_asimi=12)
+                    if scraped and len(scraped) > 100:
+                        k_metin = scraped
+                except Exception:
+                    pass
+            if not k_metin:
+                k_ozet = (k.get("ozet_orj") or "").strip()
+                k_bas = (k.get("baslik_orj") or "").strip()
+                k_metin = f"{k_bas}. {k_ozet}".strip(". ")
+            if not k_metin or len(k_metin) < 35:
+                continue
+            # İlk kaynak kendi ajansıyla aynıysa bile içerik varsa ekle, ancak farklı ajansları önceliklendir
+            teyit_parcalari.append(
+                f"--- KAYNAK: {k_ad} (ağırlık {k_agirlik}) ---\n{k_metin[:1600]}"
+            )
+            if k_ad and k_ad not in gorulen_kaynak:
+                gorulen_kaynak.add(k_ad)
+                farkli_kaynak_sayisi += 1
+            if len(teyit_parcalari) >= 3:
+                break
+
+    teyit_blok = (
+        "[ÇOKLU AJANS / KARDEŞ KAYNAK TEYİDİ]:\n" + "\n\n".join(teyit_parcalari)
+        if teyit_parcalari else None
+    )
+
+    basin_blok = None
+    ihtiyac_web = (
+        mod in ("kaynak_arastir", "detaylandir")
+        or not ana_govde
+        or len(ana_govde) < 650
+        or farkli_kaynak_sayisi < 2
+    )
+    if ihtiyac_web and baslik:
+        ek_anahtarlar = _baslik_disi_anahtarlar(ozet, ana_govde, baslik)
+        ek_baglam = olay_baglami_cek(baslik, ek_anahtarlar=ek_anahtarlar)
+        if ek_baglam:
+            basin_blok = f"[GÜNCEL BASIN TEYİT BAŞLIKLARI]:\n{ek_baglam}"
+
+    return teyit_blok, basin_blok
+
+
+def tek_haber_uret(
+    haber, ayarlar: dict, mod: str = "normal", con=None
+) -> tuple[dict, str | None]:
     """
     Tek bir haber için metin üretir.
     `mod`: 'normal', 'ozetle', 'detaylandir', 'kaynak_arastir'
@@ -921,28 +1066,41 @@ def tek_haber_uret(haber, ayarlar: dict, mod: str = "normal") -> tuple[dict, str
     # Önce makalenin gövdesini çekmeyi dene; veritabanında zenginleştirilmiş
     # kardeş kaynak metni varsa kısa ajans spotunun onu ezmesine izin verme.
     govde = makale_metni_cek(haber["link"], haber["baslik_orj"])
-    kayitli_govde = (
-        haber["makale_metni"]
-        if (hasattr(haber, "keys") and "makale_metni" in haber.keys())
-        else (haber.get("makale_metni") if isinstance(haber, dict) else None)
-    )
+    kayitli_govde = _h_alan(haber, "makale_metni")
     if kayitli_govde:
         if not govde or len(kayitli_govde) > len(govde):
             govde = kayitli_govde
         elif "[ÇOKLU AJANS" in kayitli_govde and "[ÇOKLU AJANS" not in govde:
             govde = f"{govde}\n\n{kayitli_govde}"
-    if mod in ("kaynak_arastir", "detaylandir") or not govde or len(govde) < 650:
-        ek_baglam = olay_baglami_cek(haber["baslik_orj"])
-        if ek_baglam and ek_baglam[:120] not in (govde or ""):
-            govde = f"{govde or ''}\n\n[GÜNCEL BASIN DETAYLARI & ÇOKLU KAYNAK BAĞLAMI]:\n{ek_baglam}"
+
+    # Zaten daha önce teyit blokları gömülmediyse çoklu kaynak ve Google News teyidi ekle
+    ana_govde = govde
+    if ana_govde and "[ÇOKLU AJANS" not in ana_govde and "[GÜNCEL BASIN TEYİT" not in ana_govde:
+        teyit_blok, basin_blok = _coklu_kaynak_teyidi_topla(haber, ana_govde, mod, con=con)
+    elif not ana_govde:
+        teyit_blok, basin_blok = _coklu_kaynak_teyidi_topla(haber, ana_govde, mod, con=con)
+    else:
+        teyit_blok, basin_blok = None, None
+
+    ek_bloklar = [b for b in (teyit_blok, basin_blok) if b]
+    if ek_bloklar:
+        ek_metin = "\n\n".join(ek_bloklar)
+        govde = f"{ana_govde}\n\n{ek_metin}" if ana_govde else ek_metin
 
     tam_metin_var = bool(govde)
+    azami = g["azami_makale_uzunlugu"]
 
     if govde:
-        metin = govde[: g["azami_makale_uzunlugu"]]
+        if len(govde) > azami and ek_bloklar:
+            # Uzun ana makalelerde çoklu kaynak teyit bloğunun sondan kırpılmasını önle
+            ek_str = "\n\n".join(ek_bloklar)[:4200]
+            ana_pay = max(1500, azami - len(ek_str) - 4)
+            metin = f"{(ana_govde or '')[:ana_pay]}\n\n{ek_str}"[:azami]
+        else:
+            metin = govde[:azami]
     else:
         # Çekemedik: RSS özetiyle idare edeceğiz ama modele bunu söylüyoruz
-        metin = haber["ozet_orj"] or "(özet yok)"
+        metin = _h_alan(haber, "ozet_orj", "") or "(özet yok)"
         log.info("makale gövdesi çekilemedi, RSS özetiyle devam: %s",
                  haber["link"])
 
@@ -952,6 +1110,7 @@ def tek_haber_uret(haber, ayarlar: dict, mod: str = "normal") -> tuple[dict, str
         metin=metin,
         tam_metin_var=tam_metin_var,
         mod=mod,
+        con=con,
     )
     return gemini_cagir(prompt, ayarlar), govde
 
@@ -991,7 +1150,7 @@ def metinleri_uret(limit: int = 10, ayarlar: dict | None = None,
                      "hata": None, "sonuc": None, "kaynak_uzunluk": 0}
 
             try:
-                uretilen, govde = tek_haber_uret(haber, ayarlar, mod=mod)
+                uretilen, govde = tek_haber_uret(haber, ayarlar, mod=mod, con=con)
             except Exception as e:
                 satir.update(durum="hata", hata=f"{type(e).__name__}: {e}")
                 db.durum_guncelle(con, haber["id"], "hata", str(e)[:500])

@@ -15,6 +15,7 @@ Kullanıcı Kuralları (21 Ekim 2026):
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -92,7 +93,11 @@ def gunun_dort_buyuk_maclari(tarih: str | None = None) -> list[dict]:
     return secilenler
 
 
-def gunun_maclari_icin_alarmlari_kur(con: sqlite3.Connection, tarih: str | None = None) -> list[dict]:
+def gunun_maclari_icin_alarmlari_kur(
+    con: sqlite3.Connection,
+    tarih: str | None = None,
+    maclar: list[dict] | None = None,
+) -> list[dict]:
     """
     Günün 4 Büyükler maçlarını tarar ve:
       1. Maçtan tam 40 dakika öncesi için KADRO ÇALAR SAATİ'ni (plan:spor_kadro_{f_id})
@@ -102,7 +107,8 @@ def gunun_maclari_icin_alarmlari_kur(con: sqlite3.Connection, tarih: str | None 
     Cloudflare Worker ve uygulama köprüsü bu alarmları KV 'env.PLANLAR'
     çalar saatine senkronize eder.
     """
-    maclar = gunun_dort_buyuk_maclari(tarih)
+    if maclar is None:
+        maclar = gunun_dort_buyuk_maclari(tarih)
     alarmlar = []
     simdi = datetime.now(timezone.utc)
 
@@ -221,8 +227,12 @@ def kadro_haberi_hazirla_ve_sun(
         return None
 
     # Kadro verisini çek ve doğrula
+    fetch_kadro.son_hatayi_temizle()
     kadro_verisi = fetch_kadro.mac_kadrosunu_cek(fixture_id)
     if not kadro_verisi or not kadro_verisi.get("kadro_hazir"):
+        api_hata = fetch_kadro.son_hata()
+        if api_hata:
+            api_hatasi_uyar_gerekirse(con, api_hata, telegrama_gonder=telegrama_gonder)
         log.info("Fikstür #%s için henüz resmi kadrolar yayınlanmamış.", fixture_id)
         return None
 
@@ -376,9 +386,13 @@ def mac_sonu_haberi_hazirla_ve_sun(
         return None
 
     # Fikstür maç sonu detaylarını çek
+    fetch_kadro.son_hatayi_temizle()
     fix_res = fetch_kadro.api_football_istek("fixtures", {"id": fixture_id})
     f_list = fix_res.get("response", [])
     if not f_list:
+        api_hata = fetch_kadro.son_hata()
+        if api_hata:
+            api_hatasi_uyar_gerekirse(con, api_hata, telegrama_gonder=telegrama_gonder)
         log.warning("Fikstür #%s bulunamadı", fixture_id)
         return None
 
@@ -611,6 +625,102 @@ Sadece saf JSON döndür."""
 # 3. ANA OTOMATİK TARAMA & ZAMANLAYICI MOTORU
 # =============================================================================
 
+API_HATA_UYARI_ANAHTARI = "spor_api_son_hata_uyari"
+API_HATA_BEKLEME_SAAT = 12
+
+
+def _api_hata_mesaji_kur(hata: str) -> str:
+    """API-Football hatası için anlaşılır ve aksiyon alınabilir Telegram HTML uyarısı kurar."""
+    ipucu = fetch_kadro.anahtar_ipucu()
+    kucuk = hata.lower()
+    if "suspend" in kucuk:
+        ek_not = (
+            "<b>Ne yapmalı?</b>\n"
+            "• <code>dashboard.api-football.com</code> → <b>My Access / My Subscriptions</b> altında aktif anahtarı kontrol et (panel açık görünse bile farklı/eski hesap anahtarı askıya alınmış olabilir).\n"
+            "• Gerekirse yeni anahtarı <code>.env</code> ve GitHub Secrets <code>API_FOOTBALL_KEY</code> içine güncelle."
+        )
+    elif "plan" in kucuk or "limit" in kucuk or "quota" in kucuk or "requests" in kucuk:
+        ek_not = (
+            "<b>Ne yapmalı?</b>\n"
+            "• API-Football günlük/plan limiti aşıldı veya tarih kısıtına takıldı; abonelik kotasını kontrol et."
+        )
+    else:
+        ek_not = (
+            "<b>Ne yapmalı?</b>\n"
+            "• <code>.env</code> ve GitHub Secrets <code>API_FOOTBALL_KEY</code> değerini ve API-Football erişimini kontrol et."
+        )
+
+    return (
+        "⚠️ <b>API-FOOTBALL UYARISI (SPOR ŞABLONLARI)</b>\n\n"
+        "Maç önü kadro ve maç sonu şablonları şu an fikstür/kadro verisi çekemiyor.\n\n"
+        f"🚫 <b>Hata:</b> <code>{html.escape(hata)}</code>\n"
+        f"🔑 <b>Kullanılan anahtar:</b> <code>{html.escape(ipucu)}</code>\n\n"
+        f"{ek_not}"
+    )
+
+
+def api_hatasi_uyar_gerekirse(
+    con: sqlite3.Connection,
+    hata: str,
+    telegrama_gonder: bool = True,
+) -> bool:
+    """
+    API-Football hatası oluştuğunda Telegram'a spam yapmadan (aynı hata için 12 saatte bir)
+    uyarı gönderir; bağlantı normale döndüğünde aktif uyarıyı temizleyip bildirir.
+    """
+    satir = con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (API_HATA_UYARI_ANAHTARI,)).fetchone()
+    simdi = datetime.now(timezone.utc)
+
+    if not hata:
+        if satir:
+            con.execute("DELETE FROM ayarlar WHERE anahtar = ?", (API_HATA_UYARI_ANAHTARI,))
+            con.commit()
+            if telegrama_gonder:
+                try:
+                    telegram_bot.mesaj_gonder(
+                        "✅ <b>API-FOOTBALL BAĞLANTISI DÜZELDİ</b>\n\n"
+                        "4 Büyükler maç fikstürü, kadro ve maç sonu şablon takibi yeniden aktif.",
+                        html=True,
+                    )
+                except Exception as e:
+                    log.warning("API-Football düzelme bildirimi gönderilemedi: %s", e)
+        return False
+
+    if not telegrama_gonder:
+        return False
+
+    gonderilsin = True
+    if satir and satir["deger"]:
+        try:
+            onceki = json.loads(satir["deger"])
+            onceki_hata = onceki.get("hata") or ""
+            onceki_dt = datetime.fromisoformat(onceki.get("zaman") or "")
+            if onceki_dt.tzinfo is None:
+                onceki_dt = onceki_dt.replace(tzinfo=timezone.utc)
+            if onceki_hata == hata and (simdi - onceki_dt) < timedelta(hours=API_HATA_BEKLEME_SAAT):
+                gonderilsin = False
+        except Exception:
+            gonderilsin = True
+
+    if not gonderilsin:
+        return False
+
+    try:
+        telegram_bot.mesaj_gonder(_api_hata_mesaji_kur(hata), html=True)
+    except Exception as e:
+        log.warning("API-Football hata uyarısı Telegram'a gönderilemedi: %s", e)
+        return False
+
+    kayit = json.dumps({"hata": hata, "zaman": simdi.isoformat()}, ensure_ascii=False)
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+        (API_HATA_UYARI_ANAHTARI, kayit),
+    )
+    con.commit()
+    return True
+
+
 def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gonder: bool = True) -> dict:
     """
     Her periyodik döngüde (saatlik veya 10 dakikalık cron ile) çalışan ana spor tarama motoru:
@@ -618,13 +728,30 @@ def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gon
       2. Maçtan 45 dk öncesi ile başlama saati arasındaki (veya ilk 15 dk içindeki) maçların resmi kadrolarını çeker.
       3. Maç bittikten (FT) en az 15 dakika geçtiyse Maç Sonu Sesli Reels bültenini hazırlar.
     """
-    # 1. Günün maçları için 40 dk öncesi alarmları kur ve güncelle
+    fetch_kadro.son_hatayi_temizle()
+    maclar = gunun_dort_buyuk_maclari()
+    api_hata = fetch_kadro.son_hata()
+
+    if api_hata:
+        api_hatasi_uyar_gerekirse(con, api_hata, telegrama_gonder=telegrama_gonder)
+        if not maclar:
+            log.warning("API-Football hatası nedeniyle spor taraması atlandı: %s", api_hata)
+            return {
+                "taranan_mac_sayisi": 0,
+                "kadro_hazirlanan": [],
+                "mac_sonu_hazirlanan": [],
+                "beklemede": [],
+                "hata": api_hata,
+            }
+    else:
+        api_hatasi_uyar_gerekirse(con, "", telegrama_gonder=telegrama_gonder)
+
+    # 1. Günün maçları için 40 dk öncesi alarmları kur ve güncelle (tek API çağrısı sonucu paylaşılır)
     try:
-        gunun_maclari_icin_alarmlari_kur(con)
+        gunun_maclari_icin_alarmlari_kur(con, maclar=maclar)
     except Exception as e_alarm:
         log.warning("Spor maç alarmları kurulurken hata: %s", e_alarm)
 
-    maclar = gunun_dort_buyuk_maclari()
     rapor = {
         "taranan_mac_sayisi": len(maclar),
         "kadro_hazirlanan": [],
@@ -704,8 +831,12 @@ def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gon
 
 def spor_durumu_raporu(con: sqlite3.Connection, ayarlar: dict) -> str:
     """Telegram /spor komutu için canlı 4 Büyükler maç durum özeti metnini üretir."""
+    fetch_kadro.son_hatayi_temizle()
     maclar = gunun_dort_buyuk_maclari()
+    api_hata = fetch_kadro.son_hata()
     if not maclar:
+        if api_hata:
+            return _api_hata_mesaji_kur(api_hata)
         return "⚽ <b>BUGÜN 4 BÜYÜKLERİN MAÇI YOK</b>\n\nBugün Galatasaray, Fenerbahçe, Beşiktaş veya Trabzonspor'un planlanmış resmi bir karşılaşması bulunmuyor."
 
     satirlar = [f"⚽ <b>GÜNÜN 4 BÜYÜKLER KARŞILAŞMALARI ({len(maclar)} Maç)</b>\n"]

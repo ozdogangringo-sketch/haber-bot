@@ -39,6 +39,9 @@ TURK_TAKIMLARI = {
 }
 
 
+_SON_HATA: str = ""
+
+
 def _api_key() -> str:
     key = os.getenv("API_FOOTBALL_KEY", "").strip()
     if not key:
@@ -46,11 +49,45 @@ def _api_key() -> str:
     return key
 
 
+def anahtar_ipucu(key: str | None = None) -> str:
+    """Gizli anahtarı sızdırmadan tanı koymak için maskelenmiş ön/son ek döner."""
+    deger = (_api_key() if key is None else key).strip()
+    if not deger:
+        return "tanımsız"
+    if len(deger) <= 8:
+        return "*" * len(deger)
+    return f"{deger[:4]}...{deger[-4:]}"
+
+
+def hatayi_metinlestir(hatalar: Any) -> str:
+    """API-Football'un `errors` alanını (dict/list/str) tek satır okunabilir mesaja çevirir."""
+    if not hatalar:
+        return ""
+    if isinstance(hatalar, dict):
+        parcalar = [f"{k}: {v}" for k, v in hatalar.items() if v]
+        return "; ".join(parcalar)
+    if isinstance(hatalar, list):
+        return "; ".join(str(x) for x in hatalar if x)
+    return str(hatalar).strip()
+
+
+def son_hata() -> str:
+    """Son API-Football çağrısında oluşan hata mesajını döner (sağlıklıysa '')."""
+    return _SON_HATA
+
+
+def son_hatayi_temizle() -> None:
+    global _SON_HATA
+    _SON_HATA = ""
+
+
 def api_football_istek(endpoint: str, params: dict | None = None) -> dict:
     """API-Football REST API isteği yapar."""
+    global _SON_HATA
     key = _api_key()
     if not key:
-        return {"errors": ["API_FOOTBALL_KEY bulunamadı"], "response": []}
+        _SON_HATA = "API_FOOTBALL_KEY bulunamadı (.env / GitHub Secrets kontrol edin)"
+        return {"errors": [_SON_HATA], "response": []}
 
     headers = {
         "x-apisports-key": key,
@@ -60,10 +97,39 @@ def api_football_istek(endpoint: str, params: dict | None = None) -> dict:
     try:
         r = requests.get(url, headers=headers, params=params or {}, timeout=12)
         r.raise_for_status()
-        return r.json()
+        veri = r.json()
+        hata_metni = hatayi_metinlestir(veri.get("errors"))
+        if hata_metni:
+            _SON_HATA = hata_metni
+            log.warning("API-Football hatası (%s, anahtar=%s): %s", endpoint, anahtar_ipucu(key), hata_metni)
+        else:
+            _SON_HATA = ""
+        return veri
     except Exception as e:
+        _SON_HATA = f"{endpoint}: {e}"
         log.error("API-Football istek hatası (%s): %s", endpoint, e)
         return {"errors": [str(e)], "response": []}
+
+
+def hesap_durumu() -> dict:
+    """`GET /status` ile API-Football hesap, plan ve günlük kota durumunu döner."""
+    veri = api_football_istek("status")
+    hata = hatayi_metinlestir(veri.get("errors")) or son_hata()
+    resp = veri.get("response") if isinstance(veri.get("response"), dict) else {}
+    sub = resp.get("subscription") or {}
+    req = resp.get("requests") or {}
+    limit = req.get("limit_day")
+    kullanim = req.get("current")
+    kalan = (limit - kullanim) if (isinstance(limit, int) and isinstance(kullanim, int)) else None
+    return {
+        "ok": not bool(hata) and bool(resp),
+        "hata": hata,
+        "anahtar": anahtar_ipucu(),
+        "plan": sub.get("plan") or "",
+        "aktif": sub.get("active"),
+        "kalan": kalan,
+        "limit": limit,
+    }
 
 
 def bugun_tr() -> str:
@@ -77,8 +143,14 @@ def gunun_maclarini_getir(tarih: str | None = None) -> list[dict]:
     Belirtilen günün (varsayılan bugün) fikstürünü çeker ve Türk kulüplerinin
     veya büyük liglerin maçlarını önceliklendirerek döner.
     """
+    global _SON_HATA
     hedef_tarih = tarih or bugun_tr()
     res = api_football_istek("fixtures", {"date": hedef_tarih})
+    hata_metni = hatayi_metinlestir(res.get("errors"))
+    if hata_metni:
+        _SON_HATA = hata_metni
+    elif isinstance(res, dict) and not res.get("errors"):
+        _SON_HATA = ""
     fixtures = res.get("response", [])
     if not fixtures:
         return []

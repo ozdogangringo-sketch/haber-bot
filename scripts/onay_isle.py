@@ -3665,7 +3665,12 @@ def main() -> int:
                 fixture_id = gunun_maclari[0].get("fixture", {}).get("id")
 
         if not fixture_id:
-            telegram_bot.mesaj_gonder("⚠️ <b>Kadro bulunamadı:</b> Belirtilen takımın bugün resmi bir maçı bulunmuyor veya maç ID'si geçersiz.", html=True)
+            from src import fetch_kadro
+            api_hata = fetch_kadro.son_hata()
+            if api_hata:
+                telegram_bot.mesaj_gonder(spor_yonetimi._api_hata_mesaji_kur(api_hata), html=True)
+            else:
+                telegram_bot.mesaj_gonder("⚠️ <b>Kadro bulunamadı:</b> Belirtilen takımın bugün resmi bir maçı bulunmuyor veya maç ID'si geçersiz.", html=True)
             return 0
 
         telegram_bot.mesaj_gonder(f"⏳ <b>#{fixture_id} Maç Kadrosu taranıyor ve Carousel hazırlanıyor...</b>", html=True)
@@ -3696,7 +3701,12 @@ def main() -> int:
                         break
 
         if not fixture_id:
-            telegram_bot.mesaj_gonder("⚠️ <b>Maç bulunamadı:</b> Belirtilen takımın bugün tamamlanmış bir maçı bulunmuyor veya maç ID'si geçersiz.", html=True)
+            from src import fetch_kadro
+            api_hata = fetch_kadro.son_hata()
+            if api_hata:
+                telegram_bot.mesaj_gonder(spor_yonetimi._api_hata_mesaji_kur(api_hata), html=True)
+            else:
+                telegram_bot.mesaj_gonder("⚠️ <b>Maç bulunamadı:</b> Belirtilen takımın bugün tamamlanmış bir maçı bulunmuyor veya maç ID'si geçersiz.", html=True)
             return 0
 
         telegram_bot.mesaj_gonder(f"⏳ <b>#{fixture_id} Maç Sonu seslendirmeli bülteni hazırlanıyor...</b>", html=True)

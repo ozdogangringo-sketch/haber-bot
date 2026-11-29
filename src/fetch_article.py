@@ -744,17 +744,124 @@ def makale_metni_cek(
     return None
 
 
-def olay_baglami_cek(baslik: str, zaman_asimi: int = 10) -> str | None:
+_SOSYAL_KAYNAKLAR = (
+    "instagram", "facebook", "tiktok", "twitter", "x.com",
+    "youtube", "daily brief", "dailybrief",
+)
+
+_SORGU_DURAK_KELIMELER = {
+    "için", "gibi", "olan", "oldu", "sonra", "önce", "kadar", "göre",
+    "ilgili", "hakkında", "yeni", "son", "dev", "büyük", "flaş", "karar",
+    "açıklama", "açıkladı", "duyurdu", "belli", "etti", "yaptı", "geldi",
+    "gitti", "ile", "veya", "ama", "ancak", "işte", "neden", "nasıl",
+}
+
+
+def _sorgu_kelimeleri(
+    baslik: str, ek_anahtarlar: list[str] | None = None
+) -> str:
     """
-    Kısa haberlerde olayın arka planını, kurtarma detaylarını ve bağlamını
-    webden araştırarak zenginleştirir.
+    Başlık (ve varsa özetteki ek özel adlar) üzerinden kesme eklerinden
+    arındırılmış temiz arama sorgusu kurar.
+    """
+    temiz = re.sub(r"['’`][a-zçğıöşüA-ZÇĞİÖŞÜ]+", "", baslik or "")
+    temiz = re.sub(r"[^\w\sçğıöşüÇĞİÖŞÜ]", " ", temiz)
+    kelimeler = [
+        k for k in temiz.split()
+        if len(k) >= 3 and k.lower() not in _SORGU_DURAK_KELIMELER
+    ]
+    ozeller = [k for k in kelimeler if k[:1].isupper()]
+    diger = [k for k in kelimeler if not k[:1].isupper()]
+    secilen: list[str] = []
+    goruldu: set[str] = set()
+    for k in (ozeller + diger)[:4]:
+        kl = _kucult(k)
+        if kl not in goruldu:
+            goruldu.add(kl)
+            secilen.append(k)
+    for ek in (ek_anahtarlar or []):
+        ek_t = re.sub(r"['’`]\w+", "", str(ek or "")).strip()
+        if len(ek_t) >= 3 and _kucult(ek_t) not in goruldu:
+            goruldu.add(_kucult(ek_t))
+            secilen.append(ek_t)
+            if len(secilen) >= 6:
+                break
+    return " ".join(secilen[:6])
+
+
+def _google_news_basliklari(sorgu: str, zaman_asimi: int = 8) -> list[str]:
+    """
+    Google News TR RSS üzerinden konuyu doğrulayan güncel Türk basını başlıklarını çeker.
+    Sosyal medya kaynaklarını ve mükerrer başlıkları eler.
+    """
+    if not sorgu or len(sorgu.strip()) < 4:
+        return []
+    try:
+        import urllib.parse
+        import xml.etree.ElementTree as ET
+
+        url = (
+            "https://news.google.com/rss/search?q="
+            + urllib.parse.quote(sorgu)
+            + "&hl=tr&gl=TR&ceid=TR:tr"
+        )
+        res = requests.get(url, headers=BASLIKLAR, timeout=zaman_asimi)
+        if res.status_code != 200 or not res.text:
+            return []
+        root = ET.fromstring(res.text)
+    except Exception as e:
+        log.debug("Google News RSS hatası (%s): %s", sorgu, e)
+        return []
+
+    cikti: list[str] = []
+    gorulen_kaynak: set[str] = set()
+    gorulen_baslik: set[str] = set()
+    for item in root.findall(".//item")[:14]:
+        baslik = re.sub(r"\s+", " ", (item.findtext("title") or "")).strip()
+        src_el = item.find("source")
+        kaynak = (src_el.text or "").strip() if src_el is not None else ""
+        if not baslik:
+            continue
+        k_kucuk = _kucult(kaynak)
+        if any(s in k_kucuk for s in _SOSYAL_KAYNAKLAR):
+            continue
+        # Google News başlık sonundaki " - Kaynak" sonekini temizle
+        if kaynak and baslik.endswith(f" - {kaynak}"):
+            baslik = baslik[: -len(f" - {kaynak}")].strip()
+        anahtar = _kucult(baslik[:65])
+        if anahtar in gorulen_baslik:
+            continue
+        if kaynak and k_kucuk in gorulen_kaynak:
+            continue
+        gorulen_baslik.add(anahtar)
+        if kaynak:
+            gorulen_kaynak.add(k_kucuk)
+        cikti.append(f"- [{kaynak or 'Basın'}] {baslik}")
+        if len(cikti) >= 6:
+            break
+    return cikti
+
+
+def olay_baglami_cek(
+    baslik: str,
+    zaman_asimi: int = 10,
+    ek_anahtarlar: list[str] | None = None,
+) -> str | None:
+    """
+    Olayın güncel Türk basınındaki karşılığını Google News TR RSS (öncelikli)
+    ve yedek olarak DuckDuckGo üzerinden tarayarak teyit bağlamı döndürür.
     """
     if not baslik or len(baslik) < 10:
         return None
+    sorgu = _sorgu_kelimeleri(baslik, ek_anahtarlar=ek_anahtarlar)
+    gn_satirlari = _google_news_basliklari(sorgu or baslik, zaman_asimi=min(zaman_asimi, 8))
+    if gn_satirlari:
+        return "\n".join(gn_satirlari)[:1800]
+
     try:
         res = requests.get(
             "https://duckduckgo.com/html/",
-            params={"q": f"{baslik} news"},
+            params={"q": sorgu or baslik},
             headers=BASLIKLAR,
             timeout=zaman_asimi
         )
