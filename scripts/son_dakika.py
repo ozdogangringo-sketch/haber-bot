@@ -545,6 +545,92 @@ def _oto_zamanli_planla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
     return True, saat_str, mesaj_id
 
 
+_OTO_ELENDI_ANAHTAR = "oto_elendi_idler"
+
+
+def _oto_elendi_oku(con) -> set[int]:
+    """Kalıcı oto-yayın kapılarından (ban/pexels/K1/K2/K4/LLM ret) elenmiş son haber ID'leri."""
+    if con is None:
+        return set()
+    try:
+        satir = con.execute(
+            "SELECT deger FROM ayarlar WHERE anahtar = ?",
+            (_OTO_ELENDI_ANAHTAR,),
+        ).fetchone()
+        if not satir or not satir[0]:
+            return set()
+        ham = json.loads(satir[0])
+        return {int(x) for x in ham if str(x).isdigit()}
+    except Exception:                                   # noqa: BLE001
+        return set()
+
+
+def _oto_elendi_ekle(con, haber_id: int) -> None:
+    """Kalıcı kapıda elenen haberi sonraki havuz taramalarında tekrar denememek için kaydeder."""
+    if con is None or not haber_id:
+        return
+    try:
+        mevcut = list(_oto_elendi_oku(con))
+        if int(haber_id) not in mevcut:
+            mevcut.append(int(haber_id))
+        mevcut = mevcut[-150:]
+        con.execute(
+            "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+            "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+            (_OTO_ELENDI_ANAHTAR, json.dumps(mevcut)),
+        )
+        con.commit()
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def _gecici_red_mi(rapor: list[str]) -> bool:
+    """Reddin geçici API hatasından (429/503/ağ) kaynaklanıp kaynaklanmadığını döner."""
+    son = " ".join(rapor).lower()
+    return any(k in son for k in ("http 429", "http 503", "ağ hatası", "zaman aşımı"))
+
+
+def _havuzdan_oto_yedekler(
+    con,
+    haric_idler: set[int],
+    min_puan: int,
+    limit: int = 8,
+) -> list:
+    """
+    Bu saatlik taze önerilerde uygun aday yoksa son 12 saatlik havuzdan
+    (örn. önceki turda geçici 429 alan 8+ puanlılar veya 3 tur tabanı için 7+lar)
+    henüz elenmemiş ve yayınlanmamış adayları döndürür.
+    """
+    try:
+        satirlar = list(con.execute(
+            """SELECT * FROM haberler
+               WHERE durum IN ('yeni', 'metin_hazir')
+                 AND COALESCE(onem_puani, 0) >= ?
+                 AND (son_dakika IS NULL OR son_dakika = 0)
+                 AND COALESCE(tur, '') != 'spor_otomatik'
+                 AND (sadece_tur IS NULL OR sadece_tur = 0)
+                 AND atlanma_zamani IS NULL
+                 AND yayin_tarihi >= datetime('now', '-12 hours')
+               ORDER BY COALESCE(onem_puani, 0) DESC, id DESC
+               LIMIT 25""",
+            (min_puan,),
+        ))
+    except Exception:                                   # noqa: BLE001
+        return []
+
+    adaylar = []
+    for r in satirlar:
+        if r["id"] in haric_idler:
+            continue
+        gk = (r["gorsel_kaynagi"] if "gorsel_kaynagi" in r.keys() else "") or ""
+        if r["durum"] == "metin_hazir" and gk and gk not in otomatik_onay.GERCEK_BASIN_KATMANLARI:
+            continue
+        adaylar.append(r)
+        if len(adaylar) >= limit:
+            break
+    return adaylar
+
+
 def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                            mutabakat: dict[int, int]) -> tuple[dict[int, str], bool]:
     """
@@ -552,6 +638,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
       - 9+ puanlılar anında (birden fazla varsa 5 dk arayla)
       - 9+ yoksa veya tek 9+ varsa en yüksek gizli_oncelik'li 1 adet 8 puan (30 dk gecikme)
       - 3 tur boyunca hiç haber yayınlanmadıysa ve 8+ yoksa en yüksek gizli_oncelik'li 1 adet 7 puan (30 dk)
+      - Güncel turda uygun aday çıkmazsa son 12 saatlik havuzdan geçici hatalı/uygun adaylar denenir
       - 6 ve altı ASLA otomatik yayınlanmaz
       - Ban riski, K0-K4, LLM K3, gerçek basın fotoğrafı ve vefat grafik güvenlik kapısı ZORUNLUDUR.
     Döner: `({haber_id: oto_etiket}, bu_turda_hemen_yayinlandi_mi)`.
@@ -568,6 +655,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
         return isaretler, False
 
     bos_tur = otomatik_onay.bos_tur_sayaci_al(con)
+    elendi_set = _oto_elendi_oku(con)
     bekleyen_plan_var = con.execute(
         "SELECT 1 FROM haberler WHERE durum = 'onay_bekliyor' "
         "AND planlanan_yayin IS NOT NULL AND son_dakika = 1 LIMIT 1"
@@ -586,15 +674,17 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
     hemen_yayinlandi = False
     secili_8_veya_7_var = False
     hazirlik_denemesi = 0
-    AZAMI_HAZIRLIK = 3
+    AZAMI_HAZIRLIK = 4
 
     def _hazirla_ve_dogrula(h_row) -> tuple[dict | None, list[dict] | None, list[str]]:
         nonlocal hazirlik_denemesi
-        if hazirlik_denemesi >= AZAMI_HAZIRLIK:
+        if h_row["id"] in elendi_set or hazirlik_denemesi >= AZAMI_HAZIRLIK:
             return None, None, []
         banli, ban_neden = otomatik_onay.ban_riski_var_mi(h_row)
         if banli:
             log.info("oto-yayın ön-eleme (%s): #%s", ban_neden, h_row["id"])
+            elendi_set.add(h_row["id"])
+            _oto_elendi_ekle(con, h_row["id"])
             return None, None, []
         ok0, neden0 = otomatik_onay.katman0_mukerrer_denetimi(con, h_row, ayarlar)
         if not ok0:
@@ -616,9 +706,18 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
         final_puan = int(taze.get("onem_puani") or 0)
         if final_puan < 7:
             log.info("oto-yayın tam metin sonrası %d puana düştü, elendi #%s", final_puan, taze["id"])
+            elendi_set.add(taze["id"])
+            _oto_elendi_ekle(con, taze["id"])
             return None, None, []
         if final_puan == 7 and (bos_tur < 2 or bekleyen_plan_var or secili_8_veya_7_var):
             log.info("oto-yayın 7 puan koşulu sağlanmıyor (bos_tur=%d) #%s", bos_tur, taze["id"])
+            return None, None, []
+
+        gk_mevcut = (taze.get("gorsel_kaynagi") or "").strip().lower()
+        if taze.get("durum") == "metin_hazir" and gk_mevcut and gk_mevcut not in otomatik_onay.GERCEK_BASIN_KATMANLARI:
+            log.info("  [oto #%s] ✗ 0c basın fotoğrafı: önbellekte stok/arşiv (%s)", taze["id"], gk_mevcut)
+            elendi_set.add(taze["id"])
+            _oto_elendi_ekle(con, taze["id"])
             return None, None, []
 
         try:
@@ -634,6 +733,9 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
         for sat in rapor:
             log.info("  [oto #%s] %s", taze["id"], sat)
         if not uygun_mu:
+            if not _gecici_red_mi(rapor) and "0 mükerrer denetimi" not in " ".join(rapor):
+                elendi_set.add(taze["id"])
+                _oto_elendi_ekle(con, taze["id"])
             return None, None, rapor
         return taze, sonuclar, rapor
 
@@ -745,6 +847,36 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                 if ok_p:
                     isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"
                     oto_sayac += 1
+                    break
+
+    # 4. Aşama: Güncel öneri diliminden hiç oto-yayın çıkmadıysa son 12 saatlik havuzdan kurtar
+    if oto_sayac == 0 and not bekleyen_plan_var and not secili_8_veya_7_var:
+        min_havuz_puan = 7 if bos_tur >= 2 else esik_oto
+        yedekler = _havuzdan_oto_yedekler(
+            con, haric_idler={h["id"] for h in sirali} | elendi_set, min_puan=min_havuz_puan
+        )
+        yedekler.sort(
+            key=lambda h: (int(h["onem_puani"] or 0), secim.gizli_oncelik(h, ayarlar, mutabakat=1)),
+            reverse=True,
+        )
+        for h in yedekler:
+            taze, sonuclar, rapor = _hazirla_ve_dogrula(h)
+            if not taze or not sonuclar:
+                continue
+            final_puan = int(taze.get("onem_puani") or 0)
+            if final_puan >= 9:
+                ok_y, _ = _oto_hemen_yayinla(con, ayarlar, taze, sonuclar, rapor)
+                if ok_y:
+                    isaretler[taze["id"]] = "⚡ OTO YAYINLANDI"
+                    hemen_yayinlandi = True
+                    break
+            elif final_puan >= 7:
+                mod_etiket = "havuz 8 puan · 30 dk" if final_puan == 8 else "3 tur havuz · 7 puan"
+                ok_p, saat_s, _ = _oto_zamanli_planla(
+                    con, ayarlar, taze, sonuclar, rapor, dakika=30, mod_etiket=mod_etiket
+                )
+                if ok_p:
+                    isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"
                     break
 
     return isaretler, hemen_yayinlandi
@@ -947,21 +1079,26 @@ def onerileri_gonder(con, ayarlar: dict, kuru: bool = False,
 
     oto_isaretler: dict[int, str] = {}
     hemen_oto_yayinlandi = False
-    if uygunlar and not kuru and not elle_tetiklendi:
+    if not kuru and not elle_tetiklendi:
         oto_isaretler, hemen_oto_yayinlandi = _oto_yayin_degerlendir(
             con, ayarlar, uygunlar, mutabakat
         )
-        # Oto-yayında tam metin güncellenmiş puan/özet alanlarını DB'den tazele
+        # Oto-yayında tam metin güncellenmiş veya havuzdan kurtarılmış adayları listeye işle
         if oto_isaretler:
-            u_idler = [u["id"] for u in uygunlar]
-            isaret_u = ",".join("?" * len(u_idler))
+            mevcut_idler = {u["id"] for u in uygunlar}
+            ekstra_idler = [hid for hid in oto_isaretler if hid not in mevcut_idler]
+            tum_idler = [u["id"] for u in uygunlar] + ekstra_idler
+            isaret_u = ",".join("?" * len(tum_idler))
             guncel_harita = {
                 r["id"]: r
                 for r in con.execute(
-                    f"SELECT * FROM haberler WHERE id IN ({isaret_u})", u_idler
+                    f"SELECT * FROM haberler WHERE id IN ({isaret_u})", tum_idler
                 )
             }
             uygunlar = [guncel_harita.get(u["id"], u) for u in uygunlar]
+            for ek_id in ekstra_idler:
+                if ek_id in guncel_harita:
+                    uygunlar.append(guncel_harita[ek_id])
 
     adaylar = [{
         "id": h["id"],
@@ -990,7 +1127,7 @@ def onerileri_gonder(con, ayarlar: dict, kuru: bool = False,
 
     if not adaylar:
         log.info("puanlanan %d başlığın hiçbiri eşiği geçmedi", len(puanlar))
-        if not kuru and not elle_tetiklendi and (ayarlar.get("genel") or {}).get("otomatik_yayin_aktif", True):
+        if not kuru and not elle_tetiklendi and not hemen_oto_yayinlandi and (ayarlar.get("genel") or {}).get("otomatik_yayin_aktif", True):
             otomatik_onay.bos_tur_sayacini_artir(con)
         if durum_id:
             telegram_bot.durum_guncelle(durum_id, "Taze Haber Taraması", 4, 4, "Tarama tamamlandı (editoryal eşiği geçen yeni haber yok).")

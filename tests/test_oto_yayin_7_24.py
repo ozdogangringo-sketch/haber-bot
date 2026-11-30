@@ -324,6 +324,100 @@ class TestOtoYayin724(unittest.TestCase):
         otomatik_onay.bos_tur_sayacini_sifirla(con)
         self.assertEqual(otomatik_onay.bos_tur_sayaci_al(con), 0)
 
+    def test_k3_429_rotasyonu_k4_tutuklama_basin_olcek_ve_havuz_yedegi(self):
+        from unittest.mock import MagicMock
+        from PIL import ImageDraw
+        from src import generate_text, gorsel_kalite
+
+        # 1) Görsel ölçeği: BBC 1024x576 ve BloombergHT 960x540 gerçek basın fotoları geçmeli,
+        # 864x486 hâlâ elenmeli.
+        def _desenli(w: int, h: int) -> Image.Image:
+            im = Image.new("RGB", (w, h), (40, 80, 120))
+            d = ImageDraw.Draw(im)
+            for x in range(0, w, 24):
+                d.line([(x, 0), (x, h)], fill=(230, 190, 60), width=4)
+            return im
+
+        ok_bbc, _ = gorsel_kalite.gorsel_kalite_denetle(_desenli(1024, 576), dosya_boyutu_kb=180)
+        ok_bht, _ = gorsel_kalite.gorsel_kalite_denetle(_desenli(960, 540), dosya_boyutu_kb=180)
+        ok_kucuk, _ = gorsel_kalite.gorsel_kalite_denetle(_desenli(864, 486), dosya_boyutu_kb=180)
+        self.assertTrue(ok_bbc)
+        self.assertTrue(ok_bht)
+        self.assertFalse(ok_kucuk)
+
+        # 2) K4: Yargı tutuklama sayıları ("2 şüpheli tutuklandı") engellenmemeli; can kaybı hâlâ ihtiyat aramalı
+        h_tutuk = {"ig_baslik": "İzmir'de skandalda 2 şüpheli tutuklandı", "slayt_ozet": "Soruşturmada 2 şüpheli tutuklandı.", "ig_caption": ""}
+        ok_t, _ = otomatik_onay.katman4_riskli_kategori(h_tutuk)
+        self.assertTrue(ok_t)
+        h_olu = {"ig_baslik": "Depremde 47 kişi öldü", "slayt_ozet": "Kentte 47 kişi hayatını kaybetti.", "ig_caption": ""}
+        ok_o, _ = otomatik_onay.katman4_riskli_kategori(h_olu)
+        self.assertFalse(ok_o)
+
+        # 3) K3 429 rotasyonu: birincil anahtar günlük kota (429) verince yedek anahtara geçmeli
+        con = _db()
+        govde_uzun = (
+            "Türkiye'nin de kurucu üye olarak yer alacağı 100 milyar avroluk savunma bankası "
+            "girişimi için resmi hazırlıklar başladı. Katılımcı ülkeler ortak savunma finansmanı "
+            "ve sanayi yatırımları konusunda anlaşmaya vardı. Yetkililer sürecin Avrupa ve bölgesel "
+            "güvenlik mimarisi açısından kritik önem taşıdığını bildirdi."
+        )
+        h_k3 = _haber_ekle(con, hid=201, baslik="Savunma bankası kurucu üye adımı", puan=8, gorsel_kaynagi="haber", govde=govde_uzun)
+        r_429 = MagicMock()
+        r_429.status_code = 429
+        r_429.text = "Quota exceeded PerDay"
+        r_429.json.return_value = {"error": {"message": "Quota exceeded for GenerateRequestsPerDay"}}
+        r_200 = MagicMock()
+        r_200.status_code = 200
+        r_200.json.return_value = {"candidates": [{"content": {"parts": [{"text": '{"tutarli": true, "gerekce": "ok"}'}]}}]}
+
+        eski_tukenmis = set(generate_text._TUKENMIS)
+        generate_text._TUKENMIS.clear()
+        yedek_dosya = KOK / "data" / "yedek_anahtar_kullanimi.txt"
+        onceki_yedek = yedek_dosya.read_text(encoding="utf-8") if yedek_dosya.exists() else None
+        try:
+            with patch.dict("os.environ", {"GEMINI_API_KEY": "ana1", "GEMINI_IMAGE_API_KEY": "yedek2"}, clear=False), \
+                 patch.object(otomatik_onay.requests, "post", side_effect=[r_429, r_429, r_200]) as m_post:
+                ok_k3, _ = otomatik_onay.katman3_llm_capraz(h_k3, AYARLAR)
+                self.assertTrue(ok_k3)
+                self.assertEqual(m_post.call_count, 3)
+                self.assertEqual(m_post.call_args_list[-1].kwargs["headers"]["x-goog-api-key"], "yedek2")
+        finally:
+            generate_text._TUKENMIS.clear()
+            generate_text._TUKENMIS.update(eski_tukenmis)
+            if onceki_yedek is None:
+                yedek_dosya.unlink(missing_ok=True)
+            else:
+                yedek_dosya.write_text(onceki_yedek, encoding="utf-8")
+            con.close()
+
+        # 4) 12 saatlik havuz yedeği + geçici 429 karalisteye alınmamalı
+        con_p = _db()
+        kapak = self.tmp_path / "kapak_p.jpg"
+        Image.new("RGB", (1080, 1920), (10, 20, 30)).save(kapak)
+        slayt_sonuc = [{"id": 1, "yol": kapak, "katman": "haber", "atif": ""}]
+
+        h_yedek = _haber_ekle(con_p, hid=301, baslik="Türkiye savunma bankası kurucu üye oluyor", puan=8, durum="metin_hazir", gorsel_kaynagi="haber")
+        h_6 = _haber_ekle(con_p, hid=302, baslik="Yeni müze sergisi kapılarını açtı", puan=6, durum="yeni")
+        con_p.execute("UPDATE haberler SET oneri_gonderildi = 1, yayin_tarihi = datetime('now', '-2 hours') WHERE id = 301")
+        con_p.commit()
+
+        # Önce geçici 429 ile düşsün -> oto_elendi_idler'e GİRMEMELİ
+        with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(False, ["✗ 3 çapraz denetim: çapraz denetim HTTP 429"])):
+            isaret_429, _ = son_dakika._oto_yayin_degerlendir(con_p, AYARLAR, [h_6], {302: 1})
+        self.assertEqual(isaret_429, {})
+        self.assertNotIn(301, son_dakika._oto_elendi_oku(con_p))
+
+        # Sonraki turda 429 düzelince 12 saatlik havuzdan kurtarılıp 30 dk sonraya planlanmalı
+        planli_h = []
+        with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli_h.append((t["id"], dakika)) or (True, "00:35", 9501))):
+            isaret_ok, _ = son_dakika._oto_yayin_degerlendir(con_p, AYARLAR, [h_6], {302: 1})
+        self.assertEqual(planli_h, [(301, 30)])
+        self.assertIn(301, isaret_ok)
+        con_p.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -103,7 +103,7 @@ def gorsel_kalite_denetle(
     dosya_boyutu_kb: float = 0.0,
     hedef_g: int = HEDEF_GENISLIK,
     hedef_y: int = HEDEF_YUKSEKLIK_FEED,
-    asgari_olcek: float = 0.45,
+    asgari_olcek: float = 0.39,
     asgari_netlik: float = ASGARI_NETLIK_PUANI,
 ) -> tuple[bool, str]:
     """

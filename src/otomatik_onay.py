@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import time
 
 import requests
 from dotenv import load_dotenv
@@ -91,6 +92,14 @@ RISKLI_KELIMELER = (
     "yaralı", "cenaze", "katliam", "saldırı", "patlama", "çatışma",
     "tutuklandı", "gözaltı", "şüpheli", "iddia", "soruşturma",
     "istismar", "taciz", "cinayet", "infaz", "idam",
+)
+
+# Saatlik gelişmelerde sayısı hızla güncellenen can kaybı / yaralı / afet olayları
+# ("en az / yaklaşık" ihtiyatı aranır). Yargı/tutuklama haberlerindeki net kişi sayısı
+# (örn. "2 şüpheli tutuklandı") zaten K1 ve K3 tarafından kaynakla doğrulanır.
+_CAN_KAYBI_SAYI_KELIMELERI = (
+    "öldü", "ölü", "can kaybı", "hayatını kaybetti", "yaşamını yitirdi",
+    "yaralı", "cenaze", "katliam", "saldırı", "patlama", "çatışma",
 )
 
 # Sosyal medya topluluk kuralları ve ağır suç ban riski — bunlar HİÇBİR
@@ -240,16 +249,17 @@ def katman3_llm_capraz(haber, ayarlar: dict) -> tuple[bool, str]:
     """
     Üreten modelden BAĞIMSIZ bir çağrıyla tutarlılık denetimi.
 
-    Neden ayrı çağrı: metni üreten model kendi çıktısını savunma
-    eğiliminde. Temiz bir bağlamda, yalnızca "bu ikisi tutarlı mı?"
-    sorusuyla sorulduğunda daha katı davranıyor.
-
-    Bu katman mevcut denetimin en büyük boşluğunu kapatıyor: anlam
-    kayması. "X reddetti" ile "X kabul etti" aynı sayıları ve isimleri
-    taşıyor, deterministik süzgeç ikisini ayıramıyor.
+    Birincil ücretsiz anahtar günlük kotaya (HTTP 429) takılırsa,
+    `generate_text._anahtarlar()` ile aynı sıra ve `_TUKENMIS` önbelleği
+    kullanılarak yedek modele / yedek anahtara devreder.
     """
-    anahtar = os.getenv("GEMINI_API_KEY", "").strip()
-    if not anahtar:
+    from . import generate_text
+
+    if not os.getenv("GEMINI_API_KEY", "").strip():
+        return False, "GEMINI_API_KEY yok, çapraz denetim yapılamadı"
+
+    anahtarlar = [(ad, val) for ad, val in generate_text._anahtarlar() if (val or "").strip()]
+    if not anahtarlar:
         return False, "GEMINI_API_KEY yok, çapraz denetim yapılamadı"
 
     kaynak = (haber["makale_metni"] or haber["ozet_orj"] or "").strip()
@@ -266,39 +276,69 @@ def katman3_llm_capraz(haber, ayarlar: dict) -> tuple[bool, str]:
 
     modeller = [m for m in dict.fromkeys([g.get("model"), g.get("yedek_model")]) if m]
     son_hata = "denetim yapılamadı"
-    for model in modeller:
-        try:
-            cevap = requests.post(
-                UC_NOKTA.format(model=model),
-                headers={"x-goog-api-key": anahtar},
-                json={
-                    "contents": [{"parts": [{"text": istem}]}],
-                    "generationConfig": {
-                        # Denetimde yaratıcılık istemiyoruz.
-                        "temperature": 0,
-                        "responseMimeType": "application/json",
-                        "responseSchema": CEVAP_SEMASI,
-                    },
-                },
-                timeout=g["zaman_asimi"],
-            )
-        except requests.RequestException as e:
-            son_hata = f"çapraz denetim ağ hatası: {type(e).__name__}"
-            continue
 
-        if cevap.status_code != 200:
-            son_hata = f"çapraz denetim HTTP {cevap.status_code}"
-            continue
+    for anahtar_adi, anahtar in anahtarlar:
+        kota_doldu = False
+        for model in modeller:
+            if (model, anahtar_adi) in generate_text._TUKENMIS:
+                kota_doldu = True
+                continue
+            for deneme in range(2):
+                try:
+                    cevap = requests.post(
+                        UC_NOKTA.format(model=model),
+                        headers={"x-goog-api-key": anahtar},
+                        json={
+                            "contents": [{"parts": [{"text": istem}]}],
+                            "generationConfig": {
+                                "temperature": 0,
+                                "responseMimeType": "application/json",
+                                "responseSchema": CEVAP_SEMASI,
+                            },
+                        },
+                        timeout=g["zaman_asimi"],
+                    )
+                except requests.RequestException as e:
+                    son_hata = f"çapraz denetim ağ hatası: {type(e).__name__}"
+                    if deneme == 0:
+                        time.sleep(2)
+                        continue
+                    break
 
-        try:
-            ham = (cevap.json()["candidates"][0]["content"]["parts"][0]["text"])
-            sonuc = json.loads(ham)
-        except Exception as e:
-            return False, f"çapraz denetim cevabı okunamadı: {e}"
+                if cevap.status_code == 200:
+                    if anahtar_adi != "birincil":
+                        log.warning("çapraz denetim: Gemini %s anahtarı kullanıldı", anahtar_adi)
+                        try:
+                            from datetime import date
+                            yol = os.path.join("data", "yedek_anahtar_kullanimi.txt")
+                            os.makedirs("data", exist_ok=True)
+                            with open(yol, "a", encoding="utf-8") as f:
+                                f.write(f"{date.today().isoformat()}\n")
+                        except Exception:
+                            pass
+                    try:
+                        ham = cevap.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        sonuc = json.loads(ham)
+                    except Exception as e:
+                        return False, f"çapraz denetim cevabı okunamadı: {e}"
 
-        if sonuc.get("tutarli"):
-            return True, "çapraz denetim tutarlı buldu"
-        return False, f"çapraz denetim: {sonuc.get('gerekce', '')[:160]}"
+                    if sonuc.get("tutarli"):
+                        return True, "çapraz denetim tutarlı buldu"
+                    return False, f"çapraz denetim: {sonuc.get('gerekce', '')[:160]}"
+
+                son_hata = f"çapraz denetim HTTP {cevap.status_code}"
+                if cevap.status_code in (429, 503):
+                    kota_doldu = True
+                    if cevap.status_code == 429 and generate_text._gunluk_kota_hatasi(cevap):
+                        generate_text._TUKENMIS.add((model, anahtar_adi))
+                        break
+                    if deneme == 0:
+                        time.sleep(2)
+                        continue
+                break
+
+        if not kota_doldu:
+            break
 
     return False, son_hata
 
@@ -341,7 +381,7 @@ def katman4_riskli_kategori(haber) -> tuple[bool, str]:
 
     # Kelime sınırı: "ölü" aranırken "ölüm/ölüler" eşleşmeli ama
     # başka bir kelimenin ortasına denk gelmemeli.
-    bulunan = [k for k in RISKLI_KELIMELER
+    bulunan = [k for k in _CAN_KAYBI_SAYI_KELIMELERI
                if re.search(r"\b" + re.escape(_tr_kucult(k)), metin)]
     if not bulunan:
         return True, "riskli kategori değil"
