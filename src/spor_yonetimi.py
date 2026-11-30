@@ -250,19 +250,32 @@ def gunun_dort_buyuk_maclari(tarih: str | None = None) -> list[dict]:
     return secilenler
 
 
+def _parse_utc_dt(iso_str: str | None) -> datetime | None:
+    """ISO zaman damgasını UTC timezone'lu datetime olarak çözer."""
+    if not iso_str:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(iso_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
 def gunun_maclari_icin_alarmlari_kur(
     con: sqlite3.Connection,
     tarih: str | None = None,
     maclar: list[dict] | None = None,
 ) -> list[dict]:
     """
-    Günün 4 Büyükler maçlarını tarar ve:
-      1. Maçtan tam 40 dakika öncesi için KADRO ÇALAR SAATİ'ni (plan:spor_kadro_{f_id})
-      2. Maç başlangıcından 105 dakika sonrası için MAÇ SONU ÇALAR SAATİ'ni (plan:spor_macsonu_{f_id})
+    Günün 4 Büyükler maçlarını tarar ve yalnızca geleceğe dönük:
+      1. Maçtan 40 dk öncesi için KADRO ÇALAR SAATİ'ni (plan:spor_kadro:{f_id})
+      2. Maç başlangıcından 105 dk (veya FT + 15 dk) sonrası için MAÇ SONU ÇALAR SAATİ'ni (plan:spor_macsonu:{f_id})
     hesaplayıp SQLite ayarlar tablosuna kaydeder.
 
-    Cloudflare Worker ve uygulama köprüsü bu alarmları KV 'env.PLANLAR'
-    çalar saatine senkronize eder.
+    Geçmişte kalan bir alarm KV'ye geri basılmaz; pencere hâlâ açıksa sonraki
+    kontrol +15 dk ileri kaydırılır, pencere kapandıysa alarm silinir.
     """
     if maclar is None:
         maclar = gunun_dort_buyuk_maclari(tarih)
@@ -277,15 +290,8 @@ def gunun_maclari_icin_alarmlari_kur(
         a_name = f.get("teams", {}).get("away", {}).get("name", "")
         status = f.get("fixture", {}).get("status", {}).get("short", "NS")
         elapsed = f.get("fixture", {}).get("status", {}).get("elapsed") or 0
-        mac_dt_str = f.get("fixture", {}).get("date", "")
-        if not mac_dt_str:
-            continue
-
-        try:
-            mac_dt = datetime.fromisoformat(mac_dt_str.replace("Z", "+00:00"))
-            if mac_dt.tzinfo is None:
-                mac_dt = mac_dt.replace(tzinfo=timezone.utc)
-        except Exception:
+        mac_dt = _parse_utc_dt(f.get("fixture", {}).get("date", ""))
+        if mac_dt is None:
             continue
 
         # 1. KADRO ALARMI: Maçtan tam 40 dakika öncesi (kullanıcı kararı)
@@ -295,19 +301,26 @@ def gunun_maclari_icin_alarmlari_kur(
         kadro_penceresi_kapandi = (
             status in ("FT", "AET", "PEN", "PST", "CANC", "ABD", "AWD", "WO", "HT", "2H", "ET", "BT", "P")
             or (status == "1H" and elapsed > 15)
+            or simdi >= (mac_dt + timedelta(minutes=15))
         )
 
         if zaten_yayinlandi or kadro_penceresi_kapandi:
             _alarm_sil(con, anahtar_kadro)
-        elif status in ("NS", "TBD"):
-            _ayar_yaz(con, anahtar_kadro, kadro_zamani.isoformat())
-            ttl = max(3600, int((mac_dt - simdi).total_seconds()) + 7200)
-            alarmlar.append({
-                "anahtar": f"plan:spor_kadro:{f_id}",
-                "calisacak_zaman": kadro_zamani.isoformat(),
-                "ttl": ttl,
-                "tanim": f"{h_name} vs {a_name} Kadro (Maçtan 40 dk önce)",
-            })
+        elif status in ("NS", "TBD") or (status == "1H" and elapsed <= 15):
+            # Geçmiş alarm KV'ye basılmasın: maç başlangıcına kadar +15 dk aralıkla yeniden dene
+            if kadro_zamani <= simdi:
+                kadro_zamani = simdi + timedelta(minutes=15)
+            if kadro_zamani <= (mac_dt + timedelta(minutes=15)):
+                _ayar_yaz(con, anahtar_kadro, kadro_zamani.isoformat())
+                ttl = max(3600, int((mac_dt - simdi).total_seconds()) + 7200)
+                alarmlar.append({
+                    "anahtar": f"plan:spor_kadro:{f_id}",
+                    "calisacak_zaman": kadro_zamani.isoformat(),
+                    "ttl": ttl,
+                    "tanim": f"{h_name} vs {a_name} Kadro (Maçtan 40 dk önce)",
+                })
+            else:
+                _alarm_sil(con, anahtar_kadro)
 
         # 2. MAÇ SONU ALARMI: Maç başlangıcından 105 dakika sonrası (veya FT + 15 dk)
         anahtar_macsonu = f"spor_alarm_macsonu_{f_id}"
@@ -322,22 +335,26 @@ def gunun_maclari_icin_alarmlari_kur(
                 "SELECT deger FROM ayarlar WHERE anahtar = ?",
                 (f"spor_mac_bitti_zamani_{f_id}",),
             ).fetchone()
-            if bitis_satir and bitis_satir["deger"]:
-                try:
-                    bitis_dt = datetime.fromisoformat(bitis_satir["deger"])
-                    if bitis_dt.tzinfo is None:
-                        bitis_dt = bitis_dt.replace(tzinfo=timezone.utc)
-                    macsonu_zamani = bitis_dt + timedelta(minutes=15)
-                except Exception:
-                    pass
-            _ayar_yaz(con, anahtar_macsonu, macsonu_zamani.isoformat())
-            ttl_ms = max(3600, int((macsonu_zamani - simdi).total_seconds()) + 7200)
-            alarmlar.append({
-                "anahtar": f"plan:spor_macsonu:{f_id}",
-                "calisacak_zaman": macsonu_zamani.isoformat(),
-                "ttl": ttl_ms,
-                "tanim": f"{h_name} vs {a_name} Maç Sonu (Bitiş + 15 dk)",
-            })
+            bitis_dt = _parse_utc_dt(bitis_satir["deger"]) if (bitis_satir and bitis_satir["deger"]) else None
+            if bitis_dt is not None:
+                macsonu_zamani = bitis_dt + timedelta(minutes=15)
+            elif macsonu_zamani <= simdi:
+                if simdi < (mac_dt + timedelta(minutes=210)) and status not in ("FT", "AET", "PEN"):
+                    macsonu_zamani = simdi + timedelta(minutes=15)
+                else:
+                    macsonu_zamani = None
+
+            if macsonu_zamani is not None and macsonu_zamani > simdi:
+                _ayar_yaz(con, anahtar_macsonu, macsonu_zamani.isoformat())
+                ttl_ms = max(3600, int((macsonu_zamani - simdi).total_seconds()) + 7200)
+                alarmlar.append({
+                    "anahtar": f"plan:spor_macsonu:{f_id}",
+                    "calisacak_zaman": macsonu_zamani.isoformat(),
+                    "ttl": ttl_ms,
+                    "tanim": f"{h_name} vs {a_name} Maç Sonu (Bitiş + 15 dk)",
+                })
+            else:
+                _alarm_sil(con, anahtar_macsonu)
 
     con.commit()
     return alarmlar
@@ -799,6 +816,133 @@ Sadece saf JSON döndür."""
 
 API_HATA_UYARI_ANAHTARI = "spor_api_son_hata_uyari"
 API_HATA_BEKLEME_SAAT = 12
+API_OTOMATIK_BEKLEME_ANAHTARI = "spor_api_oto_bekleme"
+API_OTOMATIK_BEKLEME_SAAT = 6
+SPOR_FIKSTUR_ONBELLEK_ANAHTARI = "spor_gunluk_fikstur_onbellek"
+SPOR_FIKSTUR_ONBELLEK_SAAT = 4
+
+
+def _mac_yakin_pencere_mi(con: sqlite3.Connection, mac: dict, simdi: datetime) -> bool:
+    """Önbellekteki bir maçın canlı kadro veya maç sonu API sorgusu gerektirip gerektirmediğini döner."""
+    f_info = mac.get("fixture") or {}
+    f_id = f_info.get("id")
+    status = (f_info.get("status") or {}).get("short") or "NS"
+    mac_dt = _parse_utc_dt(f_info.get("date"))
+    if not f_id or mac_dt is None:
+        return True
+
+    kadro_var = bool(con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_kadro_{f_id}",)).fetchone())
+    mac_sonu_var = bool(con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_mac_sonu_{f_id}",)).fetchone())
+
+    if not kadro_var and status in ("NS", "TBD", "1H"):
+        if (mac_dt - timedelta(minutes=45)) <= simdi <= (mac_dt + timedelta(minutes=25)):
+            return True
+
+    if not mac_sonu_var and status not in ("PST", "CANC", "ABD", "AWD", "WO"):
+        if (mac_dt + timedelta(minutes=90)) <= simdi <= (mac_dt + timedelta(minutes=240)):
+            return True
+        if status in ("FT", "AET", "PEN"):
+            return True
+
+    return False
+
+
+def _onbellek_fiksturleri_oku(con: sqlite3.Connection, bugun: str, simdi: datetime) -> list[dict] | None:
+    """Aynı gün için yakın pencere dışı fikstür önbelleği taze ise döner; aksi hâlde None."""
+    # Aktif API hata kaydı veya otomatik bekleme varsa canlı iyileşme kontrolü yapılabilmeli
+    if con.execute(
+        "SELECT 1 FROM ayarlar WHERE anahtar IN (?, ?)",
+        (API_HATA_UYARI_ANAHTARI, API_OTOMATIK_BEKLEME_ANAHTARI),
+    ).fetchone():
+        return None
+
+    satir = con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (SPOR_FIKSTUR_ONBELLEK_ANAHTARI,)).fetchone()
+    if not satir or not satir["deger"]:
+        return None
+    try:
+        kayit = json.loads(satir["deger"])
+        if kayit.get("tarih") != bugun:
+            return None
+        zaman_dt = _parse_utc_dt(kayit.get("zaman"))
+        if zaman_dt is None or (simdi - zaman_dt) >= timedelta(hours=SPOR_FIKSTUR_ONBELLEK_SAAT):
+            return None
+        maclar = kayit.get("maclar")
+        if not isinstance(maclar, list):
+            return None
+        if any(_mac_yakin_pencere_mi(con, m, simdi) for m in maclar):
+            return None
+        return maclar
+    except Exception:
+        return None
+
+
+def _onbellek_fiksturleri_yaz(con: sqlite3.Connection, bugun: str, maclar: list[dict], simdi: datetime) -> None:
+    """Başarılı gün içi fikstür sorgusunu gereksiz API-Football kotası harcamamak için SQLite'a yazar."""
+    kayit = json.dumps(
+        {"tarih": bugun, "zaman": simdi.isoformat(), "maclar": maclar},
+        ensure_ascii=False,
+    )
+    _ayar_yaz(con, SPOR_FIKSTUR_ONBELLEK_ANAHTARI, kayit)
+    con.commit()
+
+
+def vadesi_gecmis_spor_alarmlarini_temizle(con: sqlite3.Connection, simdi: datetime | None = None) -> int:
+    """Zamanı geçmiş spor alarmlarını temizler; Worker KV'de 10 dk'lık döngüyü engeller."""
+    ref = simdi or datetime.now(timezone.utc)
+    satirlar = con.execute("SELECT anahtar, deger FROM ayarlar WHERE anahtar LIKE 'spor_alarm_%'").fetchall()
+    silinen = 0
+    for s in satirlar:
+        dt = _parse_utc_dt(s["deger"])
+        if dt is None or dt <= ref:
+            con.execute("DELETE FROM ayarlar WHERE anahtar = ?", (s["anahtar"],))
+            silinen += 1
+    if silinen:
+        con.commit()
+    return silinen
+
+
+def _api_bekleme_kaydet(con: sqlite3.Connection, hata: str, simdi: datetime) -> None:
+    kucuk = (hata or "").lower()
+    if not any(k in kucuk for k in ("suspend", "limit", "quota", "requests")):
+        return
+    kayit = json.dumps(
+        {"hata": hata, "zaman": simdi.isoformat(), "anahtar": fetch_kadro.anahtar_ipucu()},
+        ensure_ascii=False,
+    )
+    _ayar_yaz(con, API_OTOMATIK_BEKLEME_ANAHTARI, kayit)
+    con.commit()
+
+
+def _api_bekleme_temizle(con: sqlite3.Connection) -> None:
+    con.execute("DELETE FROM ayarlar WHERE anahtar = ?", (API_OTOMATIK_BEKLEME_ANAHTARI,))
+    con.commit()
+
+
+def api_beklemede_mi(
+    con: sqlite3.Connection,
+    bekleme_saat: int = API_OTOMATIK_BEKLEME_SAAT,
+) -> str | None:
+    """
+    Aynı API_FOOTBALL_KEY için yakın zamanda suspended/kota hatası alındıysa
+    otomatik döngünün askıdaki anahtarı tekrar tekrar vurmasını önler.
+    Anahtar değiştirilirse bekleme anında kalkar.
+    """
+    satir = con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (API_OTOMATIK_BEKLEME_ANAHTARI,)).fetchone()
+    if not satir or not satir["deger"]:
+        return None
+    try:
+        kayit = json.loads(satir["deger"])
+        kayit_anahtar = kayit.get("anahtar") or ""
+        if kayit_anahtar and kayit_anahtar != fetch_kadro.anahtar_ipucu():
+            return None
+        zaman_dt = _parse_utc_dt(kayit.get("zaman"))
+        if zaman_dt is None:
+            return None
+        if (datetime.now(timezone.utc) - zaman_dt) < timedelta(hours=bekleme_saat):
+            return kayit.get("hata") or "API-Football bekleme modunda"
+    except Exception:
+        return None
+    return None
 
 
 def _api_hata_mesaji_kur(hata: str) -> str:
@@ -844,6 +988,7 @@ def api_hatasi_uyar_gerekirse(
     simdi = datetime.now(timezone.utc)
 
     if not hata:
+        _api_bekleme_temizle(con)
         if satir:
             con.execute("DELETE FROM ayarlar WHERE anahtar = ?", (API_HATA_UYARI_ANAHTARI,))
             con.commit()
@@ -858,18 +1003,25 @@ def api_hatasi_uyar_gerekirse(
                     log.warning("API-Football düzelme bildirimi gönderilemedi: %s", e)
         return False
 
+    _api_bekleme_kaydet(con, hata, simdi)
     if not telegrama_gonder:
         return False
 
+    mevcut_anahtar = fetch_kadro.anahtar_ipucu()
     gonderilsin = True
     if satir and satir["deger"]:
         try:
             onceki = json.loads(satir["deger"])
             onceki_hata = onceki.get("hata") or ""
+            onceki_anahtar = onceki.get("anahtar") or mevcut_anahtar
             onceki_dt = datetime.fromisoformat(onceki.get("zaman") or "")
             if onceki_dt.tzinfo is None:
                 onceki_dt = onceki_dt.replace(tzinfo=timezone.utc)
-            if onceki_hata == hata and (simdi - onceki_dt) < timedelta(hours=API_HATA_BEKLEME_SAAT):
+            if (
+                onceki_hata == hata
+                and onceki_anahtar == mevcut_anahtar
+                and (simdi - onceki_dt) < timedelta(hours=API_HATA_BEKLEME_SAAT)
+            ):
                 gonderilsin = False
         except Exception:
             gonderilsin = True
@@ -883,7 +1035,10 @@ def api_hatasi_uyar_gerekirse(
         log.warning("API-Football hata uyarısı Telegram'a gönderilemedi: %s", e)
         return False
 
-    kayit = json.dumps({"hata": hata, "zaman": simdi.isoformat()}, ensure_ascii=False)
+    kayit = json.dumps(
+        {"hata": hata, "zaman": simdi.isoformat(), "anahtar": mevcut_anahtar},
+        ensure_ascii=False,
+    )
     con.execute(
         "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
         "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
@@ -895,18 +1050,28 @@ def api_hatasi_uyar_gerekirse(
 
 def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gonder: bool = True) -> dict:
     """
-    Her periyodik döngüde (saatlik veya 10 dakikalık cron ile) çalışan ana spor tarama motoru:
-      1. Günün 4 Büyükler maçlarını bulur ve maçtan 40 dk öncesi için çalar saat alarmlarını kurar.
+    Her periyodik döngüde (saatlik veya maç alarmında) çalışan ana spor tarama motoru:
+      1. Günün 4 Büyükler maçlarını bulur (yakın pencere dışında SQLite önbelleğini kullanır) ve alarmları kurar.
       2. Maçtan 45 dk öncesi ile başlama saati arasındaki (veya ilk 15 dk içindeki) maçların resmi kadrolarını çeker.
       3. Maç bittikten (FT) en az 15 dakika geçtiyse Maç Sonu Sesli Reels bültenini hazırlar.
     """
+    simdi = datetime.now(timezone.utc)
+    bugun = fetch_kadro.bugun_tr()
     fetch_kadro.son_hatayi_temizle()
-    maclar = gunun_dort_buyuk_maclari()
-    api_hata = fetch_kadro.son_hata()
+
+    onbellek_maclar = _onbellek_fiksturleri_oku(con, bugun, simdi)
+    if onbellek_maclar is not None:
+        maclar = onbellek_maclar
+        api_hata = ""
+        log.debug("Spor fikstür önbelleği kullanıldı (%s, %s maç).", bugun, len(maclar))
+    else:
+        maclar = gunun_dort_buyuk_maclari()
+        api_hata = fetch_kadro.son_hata()
 
     if api_hata:
         api_hatasi_uyar_gerekirse(con, api_hata, telegrama_gonder=telegrama_gonder)
         if not maclar:
+            vadesi_gecmis_spor_alarmlarini_temizle(con, simdi)
             log.warning("API-Football hatası nedeniyle spor taraması atlandı: %s", api_hata)
             return {
                 "taranan_mac_sayisi": 0,
@@ -917,6 +1082,8 @@ def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gon
             }
     else:
         api_hatasi_uyar_gerekirse(con, "", telegrama_gonder=telegrama_gonder)
+        if onbellek_maclar is None:
+            _onbellek_fiksturleri_yaz(con, bugun, maclar, simdi)
 
     # 1. Günün maçları için 40 dk öncesi alarmları kur ve güncelle (tek API çağrısı sonucu paylaşılır)
     try:

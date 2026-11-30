@@ -1046,6 +1046,98 @@ def test_sabotaj_37_oto_spor_hata_durumunda_haber_havuzuna_sizmaz():
     print("  ✓ Sabotaj 37: Spor otomatik yayın hatasında havuz izolasyonu ve güvenli iptal doğrulandı")
 
 
+def test_sabotaj_38_kv_10dk_alarm_dongusu_engeli_ve_onbellek():
+    """Geçmiş spor alarmları KV'ye geri yazılmaz ve yakın pencere dışı fikstürler SQLite önbellekten okunur."""
+    from src import uygulama_koprusu
+
+    con = _tam_db()
+    simdi = datetime.now(timezone.utc)
+    gecmis_iso = (simdi - timedelta(minutes=20)).isoformat()
+    con.execute("INSERT INTO ayarlar (anahtar, deger) VALUES ('spor_alarm_kadro_9001', ?)", (gecmis_iso,))
+    con.execute(
+        """INSERT INTO haberler (
+            kaynak, kategori, baslik_orj, link, durum, son_dakika, telegram_message_id, planlanan_yayin
+        ) VALUES ('AA', 'turkiye', 'Eski plan', 'https://ornek/9001', 'onay_bekliyor', 1, 9001, ?)""",
+        (gecmis_iso,),
+    )
+    con.commit()
+
+    assert uygulama_koprusu._spor_alarmlari(con) == [], "Geçmiş alarmlar KV'ye tekrar basılmamalı"
+
+    uzak_mac = [{
+        "fixture": {"id": 9002, "status": {"short": "NS"}, "date": (simdi + timedelta(hours=5)).isoformat()},
+        "teams": {"home": {"name": "Galatasaray"}, "away": {"name": "Trabzonspor"}},
+        "league": {"name": "Süper Lig"},
+    }]
+    with patch.object(fetch_kadro, "api_football_istek", return_value={"response": uzak_mac}) as m_api, \
+         patch.object(telegram_bot, "mesaj_gonder"):
+        r1 = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=False)
+        r2 = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=False)
+        assert r1["taranan_mac_sayisi"] == 1
+        assert r2["taranan_mac_sayisi"] == 1
+        assert m_api.call_count == 1, f"Maç 5 saat uzaktayken 2. taramada önbellek kullanılmalıydı, çağrı={m_api.call_count}"
+
+    con.execute(
+        "DELETE FROM ayarlar WHERE anahtar = ?",
+        (spor_yonetimi.SPOR_FIKSTUR_ONBELLEK_ANAHTARI,),
+    )
+    con.commit()
+    with patch.object(fetch_kadro, "api_football_istek", return_value={"response": []}) as m_api2, \
+         patch.object(telegram_bot, "mesaj_gonder"):
+        spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=False)
+        spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=False)
+        assert m_api2.call_count == 1, "Maçsız günde 2. tarama SQLite önbelleğinden dönmeli"
+    con.close()
+    print("  ✓ Sabotaj 38: KV 10 dk alarm döngüsü engeli ve SQLite fikstür önbelleği doğrulandı")
+
+
+def test_sabotaj_39_askida_anahtar_bekleme_ve_degisince_aninda_acilma():
+    """Askıdaki anahtar 6 saat otomatik spamlanmaz; haber planlı uyanışları sporu tetiklemez; yeni anahtarda anında açılır."""
+    from scripts import son_dakika
+
+    con = _tam_db()
+    simdi = datetime.now(timezone.utc)
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES ('spor_alarm_kadro_9101', ?)",
+        ((simdi - timedelta(minutes=5)).isoformat(),),
+    )
+    con.commit()
+
+    with patch.dict(os.environ, {"API_FOOTBALL_KEY": "2d47fd7598cbe08281007787cf21c4cd"}):
+        assert son_dakika._spor_taramasi_calissin_mi(con, sadece_planli=True) is True
+        con.execute("DELETE FROM ayarlar WHERE anahtar = 'spor_alarm_kadro_9101'")
+        con.commit()
+        assert son_dakika._spor_taramasi_calissin_mi(con, sadece_planli=True) is False, (
+            "Haber-only --sadece-planli uyanışı vadesi gelmiş spor alarmı yoksa API-Football çağırmamalı"
+        )
+
+        con.execute(
+            "INSERT INTO ayarlar (anahtar, deger) VALUES ('spor_alarm_kadro_9102', ?)",
+            ((simdi - timedelta(minutes=1)).isoformat(),),
+        )
+        con.commit()
+        sahte_askida = {
+            "errors": {"access": "Your account is suspended, check on https://dashboard.api-football.com."},
+            "response": [],
+        }
+        with patch.object(fetch_kadro, "api_football_istek", return_value=sahte_askida), \
+             patch.object(telegram_bot, "mesaj_gonder"):
+            rapor = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=True)
+            assert "suspended" in rapor.get("hata", "").lower()
+
+        assert spor_yonetimi.api_beklemede_mi(con) is not None
+        assert son_dakika._spor_taramasi_calissin_mi(con, sadece_planli=False) is False
+        assert con.execute("SELECT 1 FROM ayarlar WHERE anahtar = 'spor_alarm_kadro_9102'").fetchone() is None
+
+    with patch.dict(os.environ, {"API_FOOTBALL_KEY": "yeni1234567890abcdef12345678abcd"}):
+        assert spor_yonetimi.api_beklemede_mi(con) is None
+        assert son_dakika._spor_taramasi_calissin_mi(con, sadece_planli=False) is True
+
+    fetch_kadro.son_hatayi_temizle()
+    con.close()
+    print("  ✓ Sabotaj 39: Askıda anahtar 6s bekleme kilidi ve yeni anahtarda anında açılma doğrulandı")
+
+
 # =============================================================================
 # ANA KOŞUCU (RUNNER)
 # =============================================================================
@@ -1104,6 +1196,8 @@ def main() -> int:
         test_sabotaj_35_gercek_onay_isle_yayinla_oto_bos_tur_sayacini_sifirlamaz,
         test_sabotaj_36_ft_bekleme_alarm_guncellemesi_ve_uygulama_koprusu_temizligi,
         test_sabotaj_37_oto_spor_hata_durumunda_haber_havuzuna_sizmaz,
+        test_sabotaj_38_kv_10dk_alarm_dongusu_engeli_ve_onbellek,
+        test_sabotaj_39_askida_anahtar_bekleme_ve_degisince_aninda_acilma,
     ]
 
     basarili = 0

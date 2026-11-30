@@ -359,11 +359,11 @@ def _spor_alarmlari(con) -> list[dict]:
             dt = datetime.fromisoformat(v)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            if (simdi - dt).total_seconds() < 10800:
+            if dt > simdi:
                 sonuclar.append({
                     "anahtar": f"plan:spor_{tur}:{f_id}",
                     "calisacak_zaman": dt.isoformat(),
-                    "ttl": 86400,
+                    "ttl": max(3600, int((dt - simdi).total_seconds()) + 7200),
                 })
         except Exception:
             pass
@@ -384,7 +384,7 @@ def _spor_alarmlari(con) -> list[dict]:
             dt = datetime.fromisoformat(v)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            if (simdi - dt).total_seconds() < 14400:
+            if dt > simdi:
                 sonuclar.append({
                     "anahtar": f"plan:{mid}",
                     "calisacak_zaman": dt.isoformat(),

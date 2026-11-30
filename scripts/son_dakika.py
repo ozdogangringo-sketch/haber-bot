@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import traceback
 from datetime import datetime, timedelta, timezone
@@ -1574,6 +1575,40 @@ def onaya_sun(con, ayarlar, aday, taze, urller, story_url, metin,
     log.info("son dakika onaya sunuldu (message_id=%s)", mesaj_id)
     return 0
 
+def _spor_taramasi_calissin_mi(con: sqlite3.Connection, sadece_planli: bool) -> bool:
+    """
+    Spor taramasının gereksiz yere (haber-only `--sadece-planli` uyanışlarında
+    veya askıdaki aynı anahtar için art arda) API-Football'u vurmasını önler.
+    """
+    bekleme = spor_yonetimi.api_beklemede_mi(con)
+    if bekleme:
+        spor_yonetimi.vadesi_gecmis_spor_alarmlarini_temizle(con)
+        log.info("Spor taraması geçici bekleme modunda (anahtar değişirse anında açılır): %s", bekleme)
+        return False
+
+    if not sadece_planli:
+        return True
+
+    simdi = datetime.now(timezone.utc)
+    sinir = simdi + timedelta(minutes=5)
+    for satir in con.execute("SELECT anahtar, deger FROM ayarlar WHERE anahtar LIKE 'spor_alarm_%'").fetchall():
+        dt = spor_yonetimi._parse_utc_dt(satir["deger"])
+        if dt is not None and dt <= sinir:
+            return True
+
+    bitenler = con.execute(
+        "SELECT anahtar FROM ayarlar WHERE anahtar LIKE 'spor_mac_bitti_zamani_%'"
+    ).fetchall()
+    for satir in bitenler:
+        f_id = satir["anahtar"].replace("spor_mac_bitti_zamani_", "")
+        sonu_var = con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_mac_sonu_{f_id}",)).fetchone()
+        if not sonu_var:
+            return True
+
+    log.info("hafif mod (--sadece-planli): vadesi gelen spor alarmı yok, API-Football çağrısı atlanıyor")
+    return False
+
+
 def main(zorla_haber_id: int | None = None, elle: bool = False,
          populer: bool = False, durum_id: int | None = None) -> int:
     logging.basicConfig(
@@ -1688,7 +1723,7 @@ def main(zorla_haber_id: int | None = None, elle: bool = False,
         suresi_gecmisi_iptal_et(con, ayarlar)
 
         # --- 1.5) 4 Büyükler Spor Maç Takip Motoru (Planlı alarmlarla da tetiklenebilmesi için) ---
-        if not zorla_haber_id:
+        if not zorla_haber_id and _spor_taramasi_calissin_mi(con, "--sadece-planli" in sys.argv):
             try:
                 spor_rapor = spor_yonetimi.otomatik_spor_taramasi(con, ayarlar, telegrama_gonder=(not kuru))
                 if spor_rapor.get("kadro_hazirlanan") or spor_rapor.get("mac_sonu_hazirlanan"):
