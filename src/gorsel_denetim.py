@@ -199,6 +199,94 @@ def gorseli_denetle(foto: Image.Image, baslik: str, konu: str = "",
     return None
 
 
+CEVAP_SEMASI_GUVENLIK = {
+    "type": "object",
+    "properties": {
+        "fotografta_ne_var": {"type": "string"},
+        "grafik_siddet_var_mi": {"type": "boolean"},
+        "guvenli_mi": {"type": "boolean"},
+        "sebep": {"type": "string"},
+    },
+    "required": ["fotografta_ne_var", "grafik_siddet_var_mi", "guvenli_mi", "sebep"],
+}
+
+ISTEM_GUVENLIK = """Sen Instagram/Facebook topluluk ve hassas içerik güvenlik denetçisisin.
+Bu görsel bir otomatik haber paylaşımında (özellikle vefat/kaza/olay haberi) kullanılacak.
+Not: Görselde üst/alt haber başlık yazıları olabilir; yalnızca ARKA PLAN FOTOĞRAFININ KENDİSİNİ değerlendir.
+
+HABER BAŞLIĞI: {baslik}
+
+Şu durumlarda grafik_siddet_var_mi=true ve guvenli_mi=false ver:
+- Kan, kan izi, açık yara, ceset, örtülü naaş, ağır yaralı/şokta mağdur
+- Ateşlenen/doğrultulmuş silah, çatışma, infaz veya polis olay yeri şeridi
+- Parçalanmış/kanlı kaza enkazı yakın planı veya travmatik tabut/cenaze sahnesi
+- Instagram'ın "Hassas İçerik" (Sensitive Content) ekranına düşürebilecek herhangi bir grafik görüntü
+
+Şu durumlarda grafik_siddet_var_mi=false ve guvenli_mi=true ver:
+- Vefat eden kişinin normal portresi, arşiv fotoğrafı, sahne/konuşma karesi
+- Genel uzak plan bina, hastane dış görünümü, stadyum, yangın/orman/kurtarma helikopteri (yaralı/ceset/kan yoksa)
+
+Yanıtı JSON döndür."""
+
+
+def gorsel_guvenligi_denetle(foto: Image.Image, baslik: str,
+                             ayarlar: dict | None = None) -> tuple[bool, str]:
+    """
+    Vefat/kaza/şiddet haberlerinde fotoğrafın Instagram Hassas İçerik riski
+    taşıyıp taşımadığını denetler. Oto-yayın için FAIL-CLOSED çalışır:
+    API hatası, kota dolması veya belirsizlikte False döner.
+    """
+    anahtar = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not anahtar:
+        return False, "GEMINI_API_KEY yok, görsel güvenlik doğrulanamadı"
+
+    g = (ayarlar or {}).get("gemini", {}) or {}
+    modeller = [m for m in dict.fromkeys([g.get("model", "gemini-3.8-flash"), g.get("yedek_model")]) if m]
+    zaman_asimi = g.get("zaman_asimi", 90)
+
+    try:
+        veri = base64.b64encode(_kucult(foto)).decode("ascii")
+    except Exception as e:                            # noqa: BLE001
+        return False, f"görsel küçültülemedi: {e}"
+
+    govde = {
+        "contents": [{"parts": [
+            {"inline_data": {"mime_type": "image/jpeg", "data": veri}},
+            {"text": ISTEM_GUVENLIK.format(baslik=baslik or "(yok)")},
+        ]}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": CEVAP_SEMASI_GUVENLIK,
+            "temperature": 0.0,
+        },
+    }
+
+    son_hata = "yanıt alınamadı"
+    for model in modeller:
+        try:
+            cevap = requests.post(
+                UC_NOKTA.format(model=model),
+                headers={"x-goog-api-key": anahtar},
+                json=govde, timeout=zaman_asimi,
+            )
+        except requests.RequestException as e:
+            son_hata = f"ağ hatası ({type(e).__name__})"
+            continue
+        if cevap.status_code == 200:
+            try:
+                ham = cevap.json()["candidates"][0]["content"]["parts"][0]["text"]
+                sonuc = json.loads(ham)
+                if sonuc.get("grafik_siddet_var_mi") or not sonuc.get("guvenli_mi"):
+                    return False, f"grafik/hassas görsel riski: {(sonuc.get('sebep') or '')[:120]}"
+                return True, f"görsel güvenli: {(sonuc.get('fotografta_ne_var') or '')[:80]}"
+            except Exception as e:                    # noqa: BLE001
+                return False, f"görsel güvenlik cevabı okunamadı: {e}"
+        son_hata = f"HTTP {cevap.status_code}"
+        if cevap.status_code in (500, 502, 503, 504):
+            time.sleep(1)
+    return False, f"görsel güvenlik denetimi yapılamadı ({son_hata})"
+
+
 def odak_noktasi_tespit_et(foto: Image.Image, baslik: str = "", konu: str = "",
                            ayarlar: dict | None = None) -> int:
     """

@@ -93,6 +93,26 @@ RISKLI_KELIMELER = (
     "istismar", "taciz", "cinayet", "infaz", "idam",
 )
 
+# Sosyal medya topluluk kuralları ve ağır suç ban riski — bunlar HİÇBİR
+# koşulda otomatik yayınlanmaz, yalnız insan onayına sunulur.
+# Vefat / kaza / doğal afet ("hayatını kaybetti", "vefat etti") burada DEĞİLDİR;
+# onlar K1-K4 + Vision grafik şiddet denetimi + gerçek basın foto kapısından geçer.
+BAN_RISKI_KOKLER = (
+    "intihar", "canına kıy", "kendini as", "kendini vur", "köprüden atla",
+    "balkondan atla", "hayatına son ver", "çocuk istismar", "tecavüz",
+    "fuhuş", "porno", "uyuşturucu", "kokain", "eroin", "esrar",
+    "cinayet", "katlet", "infaz", "idam", "işkence", "katliam",
+    "taciz", "istismar",
+)
+
+GORSEL_GUVENLIK_KELIMELERI = (
+    "öldü", "ölü", "ölüm", "hayatını kaybetti", "yaşamını yitirdi",
+    "vefat", "şehit", "cenaze", "otopsi", "morg", "kaza", "deprem",
+    "patlama", "saldırı", "yaralı", "göçük", "enkaz", "yangın",
+)
+
+GERCEK_BASIN_KATMANLARI = ("haber", "web_haber")
+
 UC_NOKTA = ("https://generativelanguage.googleapis.com/v1beta/"
             "models/{model}:generateContent")
 
@@ -244,36 +264,43 @@ def katman3_llm_capraz(haber, ayarlar: dict) -> tuple[bool, str]:
         caption=haber["ig_caption"] or "",
     )
 
-    try:
-        cevap = requests.post(
-            UC_NOKTA.format(model=g["model"]),
-            headers={"x-goog-api-key": anahtar},
-            json={
-                "contents": [{"parts": [{"text": istem}]}],
-                "generationConfig": {
-                    # Denetimde yaratıcılık istemiyoruz.
-                    "temperature": 0,
-                    "responseMimeType": "application/json",
-                    "responseSchema": CEVAP_SEMASI,
+    modeller = [m for m in dict.fromkeys([g.get("model"), g.get("yedek_model")]) if m]
+    son_hata = "denetim yapılamadı"
+    for model in modeller:
+        try:
+            cevap = requests.post(
+                UC_NOKTA.format(model=model),
+                headers={"x-goog-api-key": anahtar},
+                json={
+                    "contents": [{"parts": [{"text": istem}]}],
+                    "generationConfig": {
+                        # Denetimde yaratıcılık istemiyoruz.
+                        "temperature": 0,
+                        "responseMimeType": "application/json",
+                        "responseSchema": CEVAP_SEMASI,
+                    },
                 },
-            },
-            timeout=g["zaman_asimi"],
-        )
-    except requests.RequestException as e:
-        return False, f"çapraz denetim ağ hatası: {type(e).__name__}"
+                timeout=g["zaman_asimi"],
+            )
+        except requests.RequestException as e:
+            son_hata = f"çapraz denetim ağ hatası: {type(e).__name__}"
+            continue
 
-    if cevap.status_code != 200:
-        return False, f"çapraz denetim HTTP {cevap.status_code}"
+        if cevap.status_code != 200:
+            son_hata = f"çapraz denetim HTTP {cevap.status_code}"
+            continue
 
-    try:
-        ham = (cevap.json()["candidates"][0]["content"]["parts"][0]["text"])
-        sonuc = json.loads(ham)
-    except Exception as e:
-        return False, f"çapraz denetim cevabı okunamadı: {e}"
+        try:
+            ham = (cevap.json()["candidates"][0]["content"]["parts"][0]["text"])
+            sonuc = json.loads(ham)
+        except Exception as e:
+            return False, f"çapraz denetim cevabı okunamadı: {e}"
 
-    if sonuc.get("tutarli"):
-        return True, "çapraz denetim tutarlı buldu"
-    return False, f"çapraz denetim: {sonuc.get('gerekce', '')[:160]}"
+        if sonuc.get("tutarli"):
+            return True, "çapraz denetim tutarlı buldu"
+        return False, f"çapraz denetim: {sonuc.get('gerekce', '')[:160]}"
+
+    return False, son_hata
 
 
 # Sayının değişebileceğini kabul eden ifadeler.
@@ -337,6 +364,12 @@ def katman4_riskli_kategori(haber) -> tuple[bool, str]:
                    f"'en az / yaklaşık' gibi ihtiyat yok")
 
 
+_K0_GENEL_KALIP = {
+    "hayatını", "kaybetti", "yaşamını", "yitirdi", "vefat", "yaşında",
+    "gözaltına", "alındı", "tutuklandı", "soruşturma", "başlatıldı",
+}
+
+
 def katman0_mukerrer_denetimi(con, haber, ayarlar: dict) -> tuple[bool, str]:
     """
     Son 48 saat içinde veritabanında (yayınlandı, onay bekliyor) veya Instagram'da
@@ -347,29 +380,107 @@ def katman0_mukerrer_denetimi(con, haber, ayarlar: dict) -> tuple[bool, str]:
     gecmis = secim.yayinlanmis_konular(con, ayarlar)
     baslik = h_dict.get("ig_baslik") or h_dict.get("baslik_orj") or ""
     kelimeler, isimler = secim.konu_imzasi(baslik)
+    ozgun_kelimeler = kelimeler - _K0_GENEL_KALIP
 
     for onceki_k, onceki_i in gecmis:
-        ortak_k = secim.ortak_kelime(kelimeler, onceki_k)
+        ortak_k = secim.ortak_kelime(ozgun_kelimeler, onceki_k - _K0_GENEL_KALIP)
         ortak_i = secim.ortak_kelime(isimler, onceki_i)
-        if (ortak_i and len(ortak_k) >= 1) or len(ortak_k) >= 2:
+        if (ortak_i and (len(ortak_k) >= 1 or len(ortak_i) >= 2)) or len(ortak_k) >= 2:
             cakisan = ", ".join(ortak_i or list(ortak_k)[:2])
             return False, f"son 48 saatte benzer haber yayınlanmış/onayda ({cakisan})"
 
     return True, "mükerrer değil, taze ve özgün konu"
 
 
-def otomatik_yayinlanabilir(con, haber, ayarlar: dict) -> tuple[bool, list[str]]:
+def ban_riski_var_mi(haber) -> tuple[bool, str]:
+    """
+    Ağır suç, cinsel şiddet, uyuşturucu ve intihar içeriklerini oto-yayından eler.
+    Döner: `(ban_riskli_mi, aciklama)`.
+    """
+    h = dict(haber) if hasattr(haber, "keys") else haber
+    parcalar = " ".join(
+        str(h.get(a) or "")
+        for a in ("baslik_orj", "ozet_orj", "ig_baslik", "slayt_ozet", "detay_metni", "ig_caption", "kanca")
+    )
+    metin_tr = _tr_kucult(parcalar)
+    metin_sade = dogrula._sadelestir(parcalar)
+    for kok in BAN_RISKI_KOKLER:
+        kok_tr = _tr_kucult(kok)
+        kok_sade = dogrula._sadelestir(kok).strip()
+        if re.search(r"\b" + re.escape(kok_tr), metin_tr) or (kok_sade and re.search(r"\b" + re.escape(kok_sade), metin_sade)):
+            return True, f"yasaklı/ban riski konusu ('{kok}') — yalnız insan onayıyla çıkar"
+    return False, "ban riski yok"
+
+
+def gercek_basin_fotograf_mi(haber) -> tuple[bool, str]:
+    """Oto-yayın için görselin stok/arşiv/AI değil gerçek basın fotoğrafı olmasını şart koşar."""
+    h = dict(haber) if hasattr(haber, "keys") else haber
+    katman = (h.get("gorsel_kaynagi") or "").strip().lower()
+    if katman in GERCEK_BASIN_KATMANLARI:
+        return True, f"gerçek basın fotoğrafı ({katman})"
+    return False, f"gerçek basın fotoğrafı değil ({katman or 'yok'}) — stok/arşiv oto-yayınlanmaz"
+
+
+def katman_gorsel_guvenligi(haber, ayarlar: dict, gorsel_yolu=None) -> tuple[bool, str]:
+    """
+    Önce gerçek basın fotoğrafını doğrular; ardından ölüm/vefat/kaza/saldırı
+    içeren haberlerde Vision ile grafik şiddet/kan/ceset taraması yapar.
+    """
+    ok_foto, not_foto = gercek_basin_fotograf_mi(haber)
+    if not ok_foto:
+        return False, not_foto
+
+    h = dict(haber) if hasattr(haber, "keys") else haber
+    metin = _tr_kucult(
+        f"{h.get('ig_baslik') or h.get('baslik_orj') or ''} "
+        f"{h.get('slayt_ozet') or ''} {h.get('ig_caption') or ''}"
+    )
+    riskli_gorsel_mi = any(
+        re.search(r"\b" + re.escape(_tr_kucult(k)), metin)
+        for k in GORSEL_GUVENLIK_KELIMELERI
+    )
+    if not riskli_gorsel_mi:
+        return True, "görsel grafik denetim gerektirmiyor"
+
+    yol = gorsel_yolu or h.get("gorsel_yolu")
+    if not yol:
+        return False, "vefat/kaza görseli doğrulanamadı (dosya yolu yok)"
+
+    try:
+        from PIL import Image
+        from pathlib import Path
+        from . import gorsel_denetim
+
+        p = Path(yol)
+        if not p.exists():
+            return False, f"görsel dosyası bulunamadı ({p.name})"
+        baslik = h.get("ig_baslik") or h.get("baslik_orj") or ""
+        with Image.open(p) as im:
+            foto = im.convert("RGB")
+        return gorsel_denetim.gorsel_guvenligi_denetle(foto, baslik=baslik, ayarlar=ayarlar)
+    except Exception as e:                            # noqa: BLE001
+        return False, f"görsel güvenlik kontrolü hatası ({type(e).__name__})"
+
+
+def otomatik_yayinlanabilir(con, haber, ayarlar: dict,
+                            gorsel_yolu=None) -> tuple[bool, list[str]]:
     """
     Çok katmanlı otomatik yayın doğrulamasını sırayla uygular.
 
     HEPSİ geçmek zorunda. Biri bile reddederse otomatik yayın yok;
-    haber sabaha bırakılıp insana soruluyor.
+    haber öneri / manuel onaya bırakılır.
     """
     haber_dict = dict(haber) if hasattr(haber, "keys") else haber
     rapor = []
 
+    def _ban_kontrol() -> tuple[bool, str]:
+        riskli, aciklama = ban_riski_var_mi(haber_dict)
+        return (not riskli), aciklama
+
     for ad, fn in (
         ("0 mükerrer denetimi", lambda: katman0_mukerrer_denetimi(con, haber_dict, ayarlar)),
+        ("0b ban riski", _ban_kontrol),
+        ("0c basın fotoğrafı", lambda: gercek_basin_fotograf_mi(haber_dict)),
         ("1 deterministik", lambda: katman1_deterministik(haber_dict)),
         ("2 kaynak güveni", lambda: katman2_ikinci_kaynak(con, haber_dict, ayarlar)),
         ("4 riskli kategori", lambda: katman4_riskli_kategori(haber_dict)),
@@ -379,10 +490,95 @@ def otomatik_yayinlanabilir(con, haber, ayarlar: dict) -> tuple[bool, list[str]]
         if not gecti:
             return False, rapor
 
-    # En pahalı katman en sonda
-    gecti, not_ = katman3_llm_capraz(haber, ayarlar)
-    rapor.append(f"{'✓' if gecti else '✗'} 3 çapraz denetim: {not_}")
-    return gecti, rapor
+    # Pahalı API katmanları en sonda (kotayı korumak için)
+    gecti_llm, not_llm = katman3_llm_capraz(haber, ayarlar)
+    rapor.append(f"{'✓' if gecti_llm else '✗'} 3 çapraz denetim: {not_llm}")
+    if not gecti_llm:
+        return False, rapor
+
+    gecti_gorsel, not_gorsel = katman_gorsel_guvenligi(haber_dict, ayarlar, gorsel_yolu=gorsel_yolu)
+    rapor.append(f"{'✓' if gecti_gorsel else '✗'} 5 görsel güvenlik: {not_gorsel}")
+    return gecti_gorsel, rapor
+
+OTO_BOS_TUR_ANAHTAR = "oto_bos_tur_sayaci"
+OTO_PLAN_ONEK = "oto_planli_"
+OTO_YAYIN_KANALLARI = "reels,story,threads,facebook,twitter,youtube,tiktok,ses_muzikli"
+
+
+def bos_tur_sayaci_al(con) -> int:
+    """Son haber yayınından bu yana yayına çıkmadan geçen otomatik tur sayısı."""
+    if con is None:
+        return 0
+    try:
+        satir = con.execute(
+            "SELECT deger FROM ayarlar WHERE anahtar = ?",
+            (OTO_BOS_TUR_ANAHTAR,),
+        ).fetchone()
+        return max(0, int(satir[0])) if satir and satir[0] is not None else 0
+    except Exception:                                   # noqa: BLE001
+        return 0
+
+
+def bos_tur_sayacini_artir(con) -> int:
+    """Boş geçen haber turu sayacını 1 artırır ve güncel değeri döner."""
+    if con is None:
+        return 0
+    yeni = bos_tur_sayaci_al(con) + 1
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+        (OTO_BOS_TUR_ANAHTAR, str(yeni)),
+    )
+    con.commit()
+    return yeni
+
+
+def bos_tur_sayacini_sifirla(con) -> None:
+    """Herhangi bir haber (oto veya elle) yayınlandığında sayacı sıfırlar."""
+    if con is None:
+        return
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, '0') "
+        "ON CONFLICT(anahtar) DO UPDATE SET deger = '0'",
+        (OTO_BOS_TUR_ANAHTAR,),
+    )
+    con.commit()
+
+
+def oto_plan_isaretle(con, mesaj_id: int) -> None:
+    """Bu `telegram_message_id`'li planın otomatik yayın kuyruğundan geldiğini işaretler."""
+    if con is None or not mesaj_id:
+        return
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, '1') "
+        "ON CONFLICT(anahtar) DO UPDATE SET deger = '1'",
+        (f"{OTO_PLAN_ONEK}{mesaj_id}",),
+    )
+    con.commit()
+
+
+def oto_planli_mi(con, mesaj_id: int) -> bool:
+    if con is None or not mesaj_id:
+        return False
+    try:
+        satir = con.execute(
+            "SELECT deger FROM ayarlar WHERE anahtar = ?",
+            (f"{OTO_PLAN_ONEK}{mesaj_id}",),
+        ).fetchone()
+        return bool(satir and str(satir[0]) == "1")
+    except Exception:                                   # noqa: BLE001
+        return False
+
+
+def oto_plan_temizle(con, mesaj_id: int | None) -> None:
+    if con is None or not mesaj_id:
+        return
+    con.execute(
+        "DELETE FROM ayarlar WHERE anahtar = ?",
+        (f"{OTO_PLAN_ONEK}{mesaj_id}",),
+    )
+    con.commit()
+
 
 def golge_degerlendir(con, haber, ayarlar: dict) -> tuple[str, str]:
     """

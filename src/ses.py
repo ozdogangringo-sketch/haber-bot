@@ -282,10 +282,64 @@ def _slayt_metni(haber: Any, alan: str, ayarlar: Optional[Dict[str, Any]]) -> st
         return ""
 
 
+_KISALTMA_ISTISNA = {
+    "ABD", "AB", "BM", "NATO", "UEFA", "FIFA", "FIBA", "TCMB", "TBMM", "BIST", "BİST",
+    "THY", "TFF", "MHK", "PFDK", "SPK", "BDDK", "EPDK", "RTÜK", "MEB", "ÖSYM", "YKS",
+    "KPSS", "DGS", "KYK", "SGK", "TÜİK", "AFAD", "TSİ", "GSMH", "GSYH", "KDV", "ÖTV",
+    "AI", "GPT", "API", "USB", "SSD", "RAM", "GPU", "CPU", "RTX", "FPS", "GTA", "PS5",
+    "OPEC", "FED", "ECB", "IMF", "WHO", "UNICEF", "MIT", "NASA",
+}
+
+
+def _kanca_ses_okunusu(kanca: str) -> str:
+    """Tamamen BÜYÜK HARF yazılmış kancayı ses motorunun tek tek hecelememesi için doğal tümce düzenine çeker."""
+    s = (kanca or "").strip()
+    if not s:
+        return ""
+    if s != s.upper():
+        return s
+
+    sessizler = set("BCÇDFGĞHJKLMNPRSŞTVYZQWX")
+    kelimeler = s.split()
+    duz = []
+    for idx, k in enumerate(kelimeler):
+        if "'" in k:
+            parca, ek = k.split("'", 1)
+            saf_p = "".join(c for c in parca if c.isalpha())
+            if saf_p.upper() in _KISALTMA_ISTISNA or (saf_p and len(saf_p) <= 5 and all(c in sessizler for c in saf_p.upper())):
+                duz.append(f"{parca}'{ek.replace('İ', 'i').replace('I', 'ı').lower()}")
+            else:
+                p_k = parca.replace("İ", "i").replace("I", "ı").lower()
+                duz.append(f"{p_k[:1].upper()}{p_k[1:]}'{ek.replace('İ', 'i').replace('I', 'ı').lower()}")
+            continue
+
+        saf = "".join(c for c in k if c.isalpha())
+        if saf.upper() in _KISALTMA_ISTISNA or (saf and len(saf) <= 5 and all(c in sessizler for c in saf.upper())):
+            duz.append(k)
+        else:
+            k_low = k.replace("İ", "i").replace("I", "ı").lower()
+            duz.append((k_low[:1].upper() + k_low[1:]) if idx == 0 and k_low else k_low)
+    return " ".join(duz)
+
+
+def _kanca_varsa_oku(haber: Any, ayarlar: Optional[Dict[str, Any]]) -> str:
+    """Haberde gerçekten kanca varsa filtreli halini ses açılışı için döndürür."""
+    try:
+        ham = haber.get("kanca") if isinstance(haber, dict) else (
+            haber["kanca"] if hasattr(haber, "keys") and "kanca" in haber.keys() else None
+        )
+    except Exception:
+        ham = None
+    if not str(ham or "").strip():
+        return ""
+    filtreli = _slayt_metni(haber, "kanca", ayarlar)
+    return _kanca_ses_okunusu(filtreli)
+
+
 def slayt_metinleri(haberler: List[Any], ayarlar: Optional[Dict[str, Any]], slayt_sayisi: int) -> List[Optional[str]]:
     """Her slaytta okunacak metin (None = sessiz). Başlık ve özet dışında hiçbir şey okunmaz.
 
-    Tek haber (son dakika, tekil): kapakta başlık + özet, detay sayfaları sessiz.
+    Tek haber (son dakika, tekil): kapakta (varsa kanca +) başlık + özet, detay sayfaları sesli/sessiz ayara göre.
     Tur (birden çok haber): her slayt YALNIZCA kendi haberinin başlığını okur —
     kullanıcı kararı 2026-09-26 ("elle tetiklediğimde sadece başlıkları okunsun");
     `tur_kipi: kapak` eski davranışa (yalnız ilk slayt, başlık + özet) döner.
@@ -314,7 +368,12 @@ def slayt_metinleri(haberler: List[Any], ayarlar: Optional[Dict[str, Any]], slay
         for i in range(min(len(haberler), slayt_sayisi)):
             metinler[i] = cumle(_slayt_metni(haberler[i], "ig_baslik", ayarlar))
         return metinler
-    metinler[0] = cumle(_slayt_metni(haberler[0], "ig_baslik", ayarlar), _slayt_metni(haberler[0], "slayt_ozet", ayarlar))
+    kanca_acilis = _kanca_varsa_oku(haberler[0], ayarlar)
+    metinler[0] = cumle(
+        kanca_acilis,
+        _slayt_metni(haberler[0], "ig_baslik", ayarlar),
+        _slayt_metni(haberler[0], "slayt_ozet", ayarlar),
+    )
 
     # ⚠️ DETAY SAYFALARI DA OKUNUYOR (23 Kas 2026, kullanıcı isteği:
     # *"metin azalırsa detay sayfasındakileri de okuyalım mutlaka

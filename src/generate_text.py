@@ -299,77 +299,42 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
       İYİ   "Resmi WLTP Menzili: 647 km → 936 km"
       İYİ   "Motorin Ton Fiyatı: 1.257 $ → 1.410 $"
       İYİ   "İş Arama Süresi: 5 saat → 2 dakika 51 saniye"
-- kanca: Kapak görselinin üstüne basılacak İKİ-ÜÇ KELİMELİK vurgu.
+- kanca: Kapak görselinin en tepesine ve sesli videonun İLK cümlesine girecek, KAYDIRMAYI DURDURAN 2-5 KELİMELİK MERAK KANCASI.
 
-  ⚠️ EN ÖNEMLİ KURAL: kanca BAŞLIĞIN ÖZETİ DEĞİLDİR. Başlıkta zaten
-  yazan şeyi kısaltırsan slaytta aynı cümle İKİ KEZ görünür ve kanca
-  hiçbir şey katmaz. Kanca, başlığı okuyan kişinin HENÜZ BİLMEDİĞİ
-  bir ayrıntıyı MAKALE GÖVDESİNDEN çıkarır.
+  ⚠️ EN BÜYÜK HATA — KURU DİPNOT / BÜROKRASİ ETİKETİ YAZMA:
+  Kanca kuru bir arşiv özeti ("OPEC+ KOTASI ERTELENDİ", "BAKANLIK TEFTİŞ BAŞLATTI",
+  "ASYA DÖVİZLERİ DURAĞAN SEYRETTİ", "EKİMDE YILLIK %29,77 ÇIKMIŞTI", "SİREN TESTİ
+  GELİŞTİRİLDİ") OLURSA okuyucuyu durdurmaz — havada kalır.
+  Kancanın TEK görevi okuyucunun aklında **"Beni nasıl etkiliyor / devamında ne
+  çarpıcı bir sonuç çıktı?"** merakını tetiklemektir (sıfır clickbait, %100 makaleden).
 
-  ⚠️ ÖLÇÜLDÜ (9 Eyl 2026): kanca metni başlıktan türetildiğinde 120
-  haberin **99'unda** (%82) başlığın yeniden ifadesi çıkıyordu ve
-  bastırılmak zorunda kalıyordu. Bu alan tam olarak onun için var.
+  ⚠️ EN ÖNEMLİ KURAL: kanca BAŞLIĞIN ve `slayt_ozet`İN ÖZETİ DEĞİLDİR.
+  Kanca · başlık · özet ÜÇ FARKLI katman anlatmalı:
+    • Kanca: Okuyucuyu durduran kişisel etki, şaşırtıcı kırılma ya da kritik eşik (2-5 kelime)
+    • Başlık: Olayın kendisi (0.5 sn'de net bilgi)
+    • Özet: Doğrulanmış destekleyici detay
 
-  BİÇİM: en fazla 5 kelime, iki satıra bölünebilir uzunlukta, BÜYÜK
-  HARFE çevrilecek. Cümle değil, ETİKET.
+  BİÇİM: en fazla 5 kelime, iki satıra bölünebilir uzunlukta, BÜYÜK HARFE çevrilecek.
+  Somut, çarpıcı, merak uyandıran bir kırılma yoksa kancayı BOŞ (`""`) bırak — havada
+  bürokratik dolgu uydurmaktan iyidir.
 
-  ⚠️ `slayt_ozet` İLE DE ÇAKIŞMASIN. Kanca ile özet AYNI slaytta,
-  alt alta basılıyor. Ölçüldü (9 Eyl 2026): başlıktan kurtulan kanca
-  bu kez özeti tekrarlıyordu — başlık "…380 bin ₺ ceza kesildi",
-  kanca "EHLİYETİNE 60 GÜN EL KONDU", özet "Sürücünün ehliyetine ve
-  aracına 60 gün el konulurken…". Üçü de doğru, ama ikisi aynı şeyi
-  söylüyor. Kanca · başlık · özet ÜÇ FARKLI şey anlatmalı.
-
-  ⚠️ YOKSA BOŞ BIRAK — uydurma. Gövde zayıfsa, ya da başlıkta VE
-  özette geçmeyen çarpıcı bir ayrıntı yoksa bu alan boş kalmalı;
-  kanca çizilmez ve slayt hiçbir şey kaybetmez. Boş bırakmak,
-  doldurmaya çalışmaktan İYİDİR.
-
-      İYİ   Başlık: "Trafikte saldıran sürücüye 380 bin ₺ ceza kesildi"
-            kanca: "EHLİYETİNE 60 GÜN EL KONDU"
-            (gövdede var, başlıkta YOK — yeni bilgi katıyor)
-      İYİ   Başlık: "Akşehir Belediye Başkanı CHP'den istifa etti"
-            kanca: "14 MECLİS ÜYESİ DE AYRILDI"
-      KÖTÜ  Başlık: "Trafikte saldıran sürücüye 380 bin ₺ ceza kesildi"
-            kanca: "TRAFİK DENETİMİ CEZA KESİLDİ"
-            (başlığın kısaltması — hiçbir şey katmıyor)
-      KÖTÜ  Başlık: "Apple iPhone fiyatlarına %25 zam yaptı"
-            kanca: "APPLE İPHONE FİYATLARINA ZAM"
-            (birebir aynı cümle)
-      KÖTÜ  Başlık: "İsmail Kartal istifa etti: Bir daha asla geri dönmeyeceğim"
-            kanca: "BİR DAHA ASLA DÖNMEYECEĞİM"
-            (başlıktaki alıntıyı kancaya kopyalama — başlıkla birebir çakışır)
-
-  ⚠️ ÜÇ KUSUR DAHA ÖLÇÜLDÜ (18 Eyl 2026; 48 gerçek kanca tarandı,
-  7'si bunlardan birini taşıyordu). Kancaların çoğu iyi — bunlar
-  kalan %15'i kapatmak için:
-
-  (3) TÜRKÇE YAZ, JARGON KULLANMA. Okuyucu bir haber hesabı okuyor,
-     ürün tanıtımı değil. Açıklanmamış kısaltma da yazma.
-        KÖTÜ  "SUPER AI ASSISTANT 2.0"
-        KÖTÜ  "PSSR ARTIK VARSAYILAN"   (PSSR nedir, kimse bilmiyor)
+  (1) TÜRKÇE YAZ, JARGON VE AÇIKLANMAMIŞ KISALTMA KULLANMA:
+        KÖTÜ  "PSSR ARTIK VARSAYILAN" / "SİREN TESTİ GELİŞTİRİLDİ"
         İYİ   "YAPAY ZEKA DESTEĞİ VARSAYILAN"
 
-  (4) İÇİ BOŞ BİTİŞ YAZMA. "gündemde", "riski", "tepkisi", "endişesi"
-     ile biten ve içinde SOMUT hiçbir şey olmayan kanca hiçbir şey
-     söylemiyor — bir haber hesabında her şey zaten "gündemde".
-        KÖTÜ  "ÇİN ENDİŞESİ GÜNDEMDE"
-        KÖTÜ  "ULAŞIMDA AKSAMA RİSKİ"
-        İYİ   "12 GEMİYE EL KONDU"
-        İYİ   "HAZİNENİN KAYBI 280 MİLYAR ₺"
-     Somut bir şey yoksa kancayı BOŞ BIRAK.
+  (2) İÇİ BOŞ BİTİŞ VE RUTİN KURUM/TAKİVİM DİPNOTU YAZMA:
+        KÖTÜ  "ÇİN ENDİŞESİ GÜNDEMDE" / "ULAŞIMDA AKSAMA RİSKİ"
+        KÖTÜ  "BAKANLIK TEFTİŞ BAŞLATTI" / "OPEC+ KOTASI ERTELENDİ" / "5 SEZONU KAPSAYACAK"
+        KÖTÜ  "ATATÜRK MAHALLESİNDE MEYDANA GELDİ" / "GENEL MÜDÜRLÜK RESMİ YAZI GÖNDERDİ"
+        KÖTÜ  "TRAFİK DENETİMİ CEZA KESİLDİ" / "APPLE İPHONE FİYATLARINA ZAM"
 
-  (5) ÖZETLE DE ÇAKIŞMASIN — yalnızca başlıkla değil.
-        KÖTÜ  kanca "İMAR VE RÜŞVET SUÇLAMASI"
-              özet  "Rüşvet ve imar usulsüzlüğü iddialarıyla..."
-     Kanca, başlık ve özet ÜÇÜ DE farklı bir şey söylemeli.
-
-  (6) ÜÇ YÜKSEK ETKİLEŞİMLİ KALIPLARDAN BİRİNİ SEÇ; KURU YER/KURUM ADI YAZMA:
-     • Somut Yaptırım / Kişisel Etki: "EHLİYETİNE 60 GÜN EL KONDU", "GARANTİ SÜRESİ DE KISALDI"
-     • Beklenmedik Kırılma / İkincil Olay: "14 MECLİS ÜYESİ DE AYRILDI", "PİLOT SON ANDA FIRLATTI"
-     • İkincil Çarpıcı Veri (başlıkta sayı yoksa): "HAZİNENİN KAYBI 280 MİLYAR ₺", "12 GEMİYE EL KONDU"
-        KÖTÜ  "ATATÜRK MAHALLESİNDE MEYDANA GELDİ" (kuru sokak/ilçe adı merak uyandırmaz)
-        KÖTÜ  "GENEL MÜDÜRLÜK RESMİ YAZI GÖNDERDİ" (bürokratik dolgu)
+  (3) ÜÇ YÜKSEK ETKİLEŞİMLİ KANCADAN HABERE EN UYGUNUNU SEÇ:
+     • Doğrudan Kişisel Etki / Yaptırım (Okur hemen kendine bağlar):
+       "EHLİYETİNE 60 GÜN EL KONDU" · "HİSSELİ SATIŞLAR KAPSAM DIŞI" · "GARANTİ SÜRESİ DE KISALDI"
+     • Beklenmedik Kırılma / Rekor / Seri Değişimi (Merak uyandırır):
+       "14 MECLİS ÜYESİ DE AYRILDI" · "PİLOT SON ANDA FIRLATTI" · "36 HİSSEDE %5'İ AŞAN KAYIP"
+     • Çarpıcı Etki Verisi (Başlıkta aynı rakam yoksa):
+       "HAZİNENİN KAYBI 280 MİLYAR ₺" · "SON 7 GÜNDE 10,80 ₺ İNDİRİM" · "9 DAKİKADA %97 ŞARJ"
 
 {ogrenilen_kancalar}
 

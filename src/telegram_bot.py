@@ -1231,10 +1231,12 @@ def _kacir_url(url: str) -> str:
     return html.escape(url or "", quote=True)
 
 
-def _spot_temizle(metin: str, azami: int = 120) -> str:
+def _spot_temizle(metin: str, azami: int = 380) -> str:
     """
-    Haber özetini/spotunu 1-2 cümlelik ferah bir Telegram satırına dönüştürür.
-    HTML etiketlerini temizler ve fazla uzamadan cümle/kelime sınırından keser.
+    Haber özetini/detayını tıklayınca açılan genişleyebilir blok için
+    2-4 cümlelik dolgun ve okunaklı bir özete dönüştürür.
+    HTML etiketlerini temizler, cümle bütünlüğünü (sıra sayısı/unvan
+    noktalarını kırmadan) koruyarak `azami` karaktere sığdırır.
     """
     if not metin:
         return ""
@@ -1242,21 +1244,33 @@ def _spot_temizle(metin: str, azami: int = 120) -> str:
     temiz = " ".join(temiz.split()).strip()
     if not temiz:
         return ""
-    m = re.search(r"^(.*?[.!?])(?:\s+[A-ZÇĞİÖŞÜ0-9]|$)", temiz)
-    if m and 25 <= len(m.group(1)) <= azami:
-        return m.group(1)
-    if len(temiz) > azami:
-        kesilmis = temiz[:azami].rsplit(" ", 1)[0]
-        return f"{kesilmis}…"
-    return temiz
+    if len(temiz) <= azami:
+        return temiz
+
+    # Çoklu cümleyi azami sınıra kadar koru; sayı/unvan noktasına denk gelme
+    son_tam = None
+    kisaltma_bitis = re.compile(r"(?:\b\d+|\b(?:Dr|Prof|Av|vb|vs|bn|milyon|milyar))$", re.I)
+    for m in re.finditer(r"[.!?](?=\s|$)", temiz[:azami + 1]):
+        bitis = m.end()
+        once = temiz[:bitis - 1]
+        if kisaltma_bitis.search(once):
+            continue
+        if bitis >= min(120, int(azami * 0.45)):
+            son_tam = bitis
+    if son_tam:
+        return temiz[:son_tam].strip()
+
+    kesilmis = temiz[:azami].rsplit(" ", 1)[0]
+    return f"{kesilmis}…" if kesilmis else temiz[:azami]
 
 
 def oneri_gonder(adaylar: list[dict], azami: int = 5,
                  baslik_metni: str = "📰 <b>Günün Öne Çıkan Haber Adayları</b>") -> int:
     """
     Kullanıcıya saatlik tekil post için seçebileceği 5 taze başlığı önerir.
-    Başlıklar tıklanabilir orijinal haber linkiyle sunulur; altına 1 cümlelik
-    spot açıklama eklenerek tek bakışta anlaşılması sağlanır.
+    Başlıklar tıklanabilir orijinal haber linkiyle sunulur; altına tıklayınca
+    genişleyebilen kapsamlı haber özeti eklenir. Oto-yayınlanan/planlanan
+    haberler liste kaybolmadan rozetle işaretlenir.
     `[1️⃣] [2️⃣] [3️⃣] [4️⃣] [5️⃣]` butonları ile çoklu seçim yapılır.
     """
     if not adaylar:
@@ -1265,49 +1279,56 @@ def oneri_gonder(adaylar: list[dict], azami: int = 5,
     rakamlar = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣"]
     gosterilecek = adaylar[:min(len(adaylar), len(rakamlar), azami)]
 
-    satirlar = [baslik_metni, ""]
-    secim_butonlari = []
-    for i, a in enumerate(gosterilecek):
-        r_simge = rakamlar[i]
-        puan_str = f"[{a['puan']}] " if a.get("puan") is not None else ""
-        baslik = _kacir(a["baslik"])
-        link = (a.get("link") or "").strip()
-        if link and link.startswith("http"):
-            baslik_satiri = f"{r_simge} <a href=\"{_kacir_url(link)}\"><b>{puan_str}{baslik}</b></a>"
-        else:
-            baslik_satiri = f"{r_simge} <b>{puan_str}{baslik}</b>"
-        satirlar.append(baslik_satiri)
+    def _mesaj_kur(spot_limiti: int) -> tuple[str, list[dict]]:
+        satirlar = [baslik_metni, ""]
+        secim_butonlari = []
+        for i, a in enumerate(gosterilecek):
+            r_simge = rakamlar[i]
+            puan_str = f"[{a['puan']}] " if a.get("puan") is not None else ""
+            baslik = _kacir(a["baslik"])
+            link = (a.get("link") or "").strip()
+            oto_etiket = (a.get("oto_etiket") or "").strip()
+            oto_ek = f"  <b>[{_kacir(oto_etiket)}]</b>" if oto_etiket else ""
+            if link and link.startswith("http"):
+                baslik_satiri = f"{r_simge} <a href=\"{_kacir_url(link)}\"><b>{puan_str}{baslik}</b></a>{oto_ek}"
+            else:
+                baslik_satiri = f"{r_simge} <b>{puan_str}{baslik}</b>{oto_ek}"
+            satirlar.append(baslik_satiri)
 
-        spot = _spot_temizle(a.get("ozet") or "")
-        baslik_ham = a.get("baslik") or ""
+            spot = _spot_temizle(a.get("ozet") or "", azami=spot_limiti)
+            baslik_ham = a.get("baslik") or ""
 
-        # ⚠️ SİNYAL ROZETLERİ (18 Eyl 2026). Kullanıcı sordu: "Tera
-        # Holding ve Katılımevim haberleri neden hiç önerilmedi, yoksa
-        # önerildi de ben mi başlıklardan anlamadım?" — Tera GERÇEKTEN
-        # önerilmişti (`oneri_gonderildi=1`) ama listede yalnızca önem
-        # puanı `[5]` görünüyordu ve başlık ("Tera Portföy'ün iki fonu
-        # temerrüde düştü, 6 fonunda ise para 10'uncu iş günü
-        # ödenecek") yoğun bir finans cümlesiydi.
-        rozetler = []
-        mut = a.get("mutabakat") or 0
-        if mut >= 3:
-            rozetler.append(f"🔥 {mut} kaynak")
-        pay = a.get("paylasim") or 0
-        if pay >= 8:
-            rozetler.append("💾 paylaşımlık")
-        rozet_str = ("  " + " · ".join(rozetler)) if rozetler else ""
+            rozetler = []
+            mut = a.get("mutabakat") or 0
+            if mut >= 3:
+                rozetler.append(f"🔥 {mut} kaynak")
+            pay = a.get("paylasim") or 0
+            if pay >= 8:
+                rozetler.append("💾 paylaşımlık")
+            rozet_str = ("  " + " · ".join(rozetler)) if rozetler else ""
 
-        spot_str = f"💬 <i>{_kacir(spot)}</i>\n" if (spot and spot.lower() not in baslik_ham.lower() and baslik_ham.lower() not in spot.lower()) else ""
-        satirlar.append(
-            f"<blockquote expandable>{spot_str}"
-            f"📌 <i>{_kacir(a.get('kaynak', ''))} · {_kacir(a.get('kategori', ''))}</i>"
-            f"{rozet_str} · <code>/incele_{a['id']}</code></blockquote>"
-        )
-        satirlar.append("")
-        secim_butonlari.append({"text": r_simge,
-                                "callback_data": f"sec:{a['id']}"})
+            spot_str = (
+                f"💬 <i>{_kacir(spot)}</i>\n"
+                if (spot and spot.lower() not in baslik_ham.lower())
+                else ""
+            )
+            satirlar.append(
+                f"<blockquote expandable>{spot_str}"
+                f"📌 <i>{_kacir(a.get('kaynak', ''))} · {_kacir(a.get('kategori', ''))}</i>"
+                f"{rozet_str} · <code>/incele_{a['id']}</code></blockquote>"
+            )
+            satirlar.append("")
+            secim_butonlari.append({"text": r_simge,
+                                    "callback_data": f"sec:{a['id']}"})
 
-    satirlar.append("<i>Numaralara basarak haber seçebilir, 🔍 butonlarıyla veya /incele &lt;id&gt; ile detaylarını önizleyebilirsin.</i>")
+        satirlar.append("<i>Numaralara basarak haber seçebilir, 🔍 butonlarıyla veya /incele &lt;id&gt; ile detaylarını önizleyebilirsin.</i>")
+        return "\n".join(satirlar), secim_butonlari
+
+    govde_metni, secim_butonlari = _mesaj_kur(380)
+    for limit in (260, 180, 120):
+        if len(govde_metni) <= 3850:
+            break
+        govde_metni, secim_butonlari = _mesaj_kur(limit)
 
     incele_butonlari = [
         {"text": f"🔍 {i + 1}", "callback_data": f"incele:{a['id']}"}
@@ -1321,7 +1342,7 @@ def oneri_gonder(adaylar: list[dict], azami: int = 5,
         [{"text": "❌ Hiçbiri", "callback_data": "oneri_gec"}],
     ]
     # Başlıklar `_kacir` ile kaçırıldığı için HTML güvenli.
-    return mesaj_gonder("\n".join(satirlar), menu, html=True)
+    return mesaj_gonder(govde_metni, menu, html=True)
 
 
 def video_gonder(

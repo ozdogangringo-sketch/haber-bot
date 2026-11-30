@@ -96,6 +96,54 @@ def _icerik_puani(baslik: str) -> float:
     return puan
 
 
+_ETKILESIM_BONUS_DESEN = re.compile(
+    r"\b(kyk|burs|asgari|maaş|maas|emekli|ikramiye|zam|indirim|vergi|faiz|"
+    r"enflasyon|dolar|altın|altin|akaryakıt|benzin|motorin|kira|ehliyet|"
+    r"pasaport|sınav|yks|kpss|ösym|deprem|fenerbahçe|galatasaray|beşiktaş|"
+    r"trabzonspor|milli takım|derbi|togg|yapay zeka|iphone|bist|hisse)\b",
+    re.IGNORECASE,
+)
+
+_KATEGORI_BONUS = {
+    "turkiye": 0.18,
+    "ekonomi": 0.16,
+    "dunya": 0.14,
+    "spor": 0.12,
+    "teknoloji": 0.11,
+    "bilim": 0.08,
+    "yasam": 0.06,
+    "kultur": 0.03,
+}
+
+
+def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> float:
+    """
+    Aynı tam sayı önem puanı bandındaki (örn. iki ayrı '8') haberleri ince
+    hassasiyetle (binde bir küsürat) ayıran gizli öncelik skoru.
+
+    Editörün geçmiş tercihleri (önem + paylaşılabilirlik + çoklu kaynak +
+    cüzdan/hayata dokunan somut olay/rakam + tazelik) esas alınır.
+    """
+    h = dict(haber) if hasattr(haber, "keys") else (haber or {})
+    onem = float(h.get("onem_puani") or 0)
+    paylasim = float(h.get("paylasim_puani") or 0)
+    baslik = h.get("ig_baslik") or h.get("baslik_orj") or ""
+    kategori = (h.get("kategori") or "").lower()
+
+    puan = onem
+    puan += max(0.0, paylasim - 5.0) * 0.28
+    puan += min(3, max(0, (mutabakat or 1) - 1)) * 0.22
+    puan += _KATEGORI_BONUS.get(kategori, 0.05)
+    if re.search(r"\d", baslik):
+        puan += 0.18
+    if _ETKILESIM_BONUS_DESEN.search(baslik):
+        puan += 0.24
+    ic = _icerik_puani(baslik)
+    puan += max(-0.45, min(0.45, ic * 0.025))
+    puan -= min(0.40, _yas_saat(h) * 0.035)
+    return round(puan, 3)
+
+
 def _kategori_katsayilari(ayarlar: dict) -> dict:
     return (ayarlar.get("secim", {}) or {}).get("kategori_katsayilari", {}) or {}
 

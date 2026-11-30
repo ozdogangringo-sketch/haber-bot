@@ -332,7 +332,7 @@ def _kanallar(ayarlar: dict) -> list[dict]:
 
 
 def _spor_alarmlari(con) -> list[dict]:
-    """Aktif spor alarmlarını derler (Cloudflare KV çalar saati için)."""
+    """Aktif spor alarmlarını ve zamanlanmış yayın alarmlarını derler (Cloudflare KV çalar saati için)."""
     satirlar = con.execute(
         "SELECT anahtar, deger FROM ayarlar WHERE anahtar LIKE 'spor_alarm_%'"
     ).fetchall()
@@ -357,6 +357,31 @@ def _spor_alarmlari(con) -> list[dict]:
                 })
         except Exception:
             pass
+
+    try:
+        planlar = con.execute(
+            "SELECT telegram_message_id AS mid, MIN(planlanan_yayin) AS plan_zaman "
+            "FROM haberler "
+            "WHERE durum = 'onay_bekliyor' AND planlanan_yayin IS NOT NULL "
+            "AND telegram_message_id IS NOT NULL "
+            "GROUP BY telegram_message_id"
+        ).fetchall()
+        for p in planlar:
+            v = p["plan_zaman"]
+            mid = p["mid"]
+            if not v or not mid:
+                continue
+            dt = datetime.fromisoformat(v)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if (simdi - dt).total_seconds() < 14400:
+                sonuclar.append({
+                    "anahtar": f"plan:{mid}",
+                    "calisacak_zaman": dt.isoformat(),
+                    "ttl": max(3600, int((dt - simdi).total_seconds()) + 21600),
+                })
+    except Exception:
+        pass
     return sonuclar
 
 

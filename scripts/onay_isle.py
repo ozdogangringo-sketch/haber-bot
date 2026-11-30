@@ -925,6 +925,17 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
         db.red_gunlugune_yaz(con, _hh, "yayin", basan=basan, golge=(_k, _n))
     con.commit()
 
+    # Her haber (elle veya otomatik) yayınlandığında 3-tur boş sayacını sıfırla (Piyasa Bülteni hariç).
+    try:
+        if any((dict(_h).get("tur") or "") != "ekonomi" for _h in (haberler or [])):
+            from src import otomatik_onay
+            otomatik_onay.bos_tur_sayacini_sifirla(con)
+        if mesaj_id:
+            from src import otomatik_onay
+            otomatik_onay.oto_plan_temizle(con, mesaj_id)
+    except Exception as _e_sayac:                      # noqa: BLE001
+        log.debug("oto boş tur sayacı sıfırlanamadı: %s", _e_sayac)
+
     # Doğrudan canlı gönderi link butonları
     tum_linkler = []
     if baglanti:
@@ -985,6 +996,11 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
         + (f"\n\n🔗 {baglanti or reels_baglanti}" if (baglanti or reels_baglanti) else "")
     )
 
+    kaldir_dugmesi = (
+        [[{"text": "🗑 Bu yayını kaldır", "callback_data": f"kaldir:{mesaj_id}"}]]
+        if ("otomatik" in (basan or "").lower() and mesaj_id)
+        else []
+    )
     telegram_bot.sonucu_yaz(
         mesaj_id,
         sonuc_metni,
@@ -995,6 +1011,7 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
             + telafi_dugmeleri
             + ([[{"text": "🔗 Threads zincirini tamamla",
                   "callback_data": "tamamla"}]] if th_yarim else [])
+            + kaldir_dugmesi
             + [[{"text": "🔍 Yayın durumunu kontrol et",
                   "callback_data": f"yayin_kontrol:{mesaj_id}"}]]
         ),
@@ -1567,6 +1584,11 @@ def plani_iptal_et(con, mesaj_id, basan) -> int:
     con.execute(
         "UPDATE haberler SET planlanan_yayin = NULL "
         "WHERE telegram_message_id = ?", (mesaj_id,))
+    try:
+        from src import otomatik_onay
+        otomatik_onay.oto_plan_temizle(con, mesaj_id)
+    except Exception:                                   # noqa: BLE001
+        pass
     con.commit()
     db_senkron.hemen_kaydet("yayın planı iptal edildi")
     telegram_bot.sonucu_yaz(

@@ -198,6 +198,16 @@ def _kullanilmis_stok_idler() -> set:
     return _KULLANILMIS_ONBELLEK
 
 
+def _metni_filtrele(metin: str, ayarlar: dict | None) -> str:
+    """Görsel slayt metinlerini `icerik_filtresi.yumusatilacak` ile sansürler."""
+    if not metin:
+        return ""
+    f = (ayarlar or {}).get("icerik_filtresi", {}) or {}
+    if not (f.get("aktif") and f.get("gorselde")):
+        return metin
+    return filtre.metni_yumusat(metin, f.get("yumusatilacak", []))
+
+
 def _slayt_metni(haber, alan: str, ayarlar: dict) -> str:
     """
     Slayta basılacak metni içerik filtresinden geçirir.
@@ -212,10 +222,7 @@ def _slayt_metni(haber, alan: str, ayarlar: dict) -> str:
     ham = (haber[alan] if alan in haber.keys() else None) or ""
     if alan == "ig_baslik" and not ham:
         ham = haber["baslik_orj"] or ""
-    f = (ayarlar or {}).get("icerik_filtresi", {}) or {}
-    if not (f.get("aktif") and f.get("gorselde")):
-        return ham
-    return filtre.metni_yumusat(ham, f.get("yumusatilacak", []))
+    return _metni_filtrele(ham, ayarlar)
 
 
 # ⚠️ AYNI OLAYIN BAŞKA KAYNAKLARDAKİ FOTOĞRAFLARI (3 Eyl 2026).
@@ -1296,11 +1303,14 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
             else:
                 log.info("Veri kartı başlıkta/özette zaten var, atlandı #%s", _alan(haber, "id"))
 
-    # ig_caption ve detay metinleri
-    detay = (_alan(haber, "detay_metni")
-             or _alan(haber, "ig_caption")
-             or _alan(haber, "slayt_ozet")
-             or _alan(haber, "ozet_orj"))
+    # ig_caption ve detay metinleri (görsel OCR güvenliği için tüm detay alanları sansürlenir)
+    detay = _metni_filtrele(
+        (_alan(haber, "detay_metni")
+         or _alan(haber, "ig_caption")
+         or _alan(haber, "slayt_ozet")
+         or _alan(haber, "ozet_orj")),
+        ayarlar,
+    )
 
     etiket_esigi = ayarlar["genel"].get("son_dakika_etiket_esigi", 9)
     son_dakika_mi = (haber["onem_puani"] or 0) >= etiket_esigi
@@ -1312,24 +1322,9 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
         if dogrula._sayilar(ham_vurgu) & dogrula._sayilar(baslik_metni):
             log.info("vurgu rakamı başlıkta zaten var, atlandı #%s", haber["id"])
         elif _yil_ya_da_tarih_mi(ham_vurgu):
-            # ⚠️ YIL VE TARİH ÇARPICI SAYI DEĞİLDİR (5 Eyl 2026).
-            # Vurgu, sayfanın en üstünde 92 puntoya kadar çıkan görsel
-            # çapa; oraya "2023" ya da "5 Eylül" basmak okuyucuya
-            # hiçbir şey söylemiyor. Ölçüldü: 12 vurgunun 2'si böyleydi
-            # (Satürn haberinde "2023 / oluşum başlangıcı", voleybolda
-            # "5 Eylül / Sırbistan maçı"). Sayının kendisi doğru ama
-            # ÇARPICI değil — o alan ölçü/miktar için.
             log.info("vurgu rakamı yıl/tarih (%s), atlandı #%s",
                      ham_vurgu, haber["id"])
         else:
-            # ⚠️ ZAYIF VURGU KAPISI (18 Eyl 2026, kullanıcı bildirimi):
-            # *"vurgu rakamlarının altındaki metinler bazen çok yazılmak
-            # için yazılmış ya da o rakam oraya zorla eklenmiş gibi
-            # duruyor."* ÖLÇÜLDÜ: 238 vurgunun 20'si (%8) çıplak tek
-            # haneli sayı ("4 / maçlık seri bitti") ya da cümle parçası
-            # etiket ("38 / yaşındaki şehit polis") taşıyordu.
-            # Kural `dogrula.vurgu_zayif_mi`de — hook_motoru da AYNI
-            # kapıdan geçiyor.
             _zayif = dogrula.vurgu_zayif_mi(
                 ham_vurgu, _alan(haber, "vurgu_etiket"))
             if _zayif:
@@ -1337,14 +1332,14 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
                          _zayif, ham_vurgu, _alan(haber, "vurgu_etiket"),
                          haber["id"])
             else:
-                vurgu = (ham_vurgu, _alan(haber, "vurgu_etiket"))
+                vurgu = (ham_vurgu, _metni_filtrele(_alan(haber, "vurgu_etiket"), ayarlar))
 
     alinti = None
     ham_alinti = _alan(haber, "alinti")
     if ham_alinti:
         kaynak = _alan(haber, "makale_metni") or _alan(haber, "ozet_orj")
         if dogrula.alintiyi_denetle(ham_alinti, kaynak):
-            alinti = (ham_alinti, _alan(haber, "alinti_sahibi"))
+            alinti = (_metni_filtrele(ham_alinti, ayarlar), _alan(haber, "alinti_sahibi"))
         else:
             log.warning("alıntı kaynakta doğrulanamadı, atlandı #%s", haber["id"])
 
@@ -1359,11 +1354,11 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
         detay, ayarlar,
         vurgu=vurgu,
         alinti=alinti,
-        neden_onemli=dogrula.ovguyu_ele(_alan(haber, "neden_onemli")),
-        sirada_ne_var=_alan(haber, "sirada_ne_var"),
+        neden_onemli=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "neden_onemli")), ayarlar),
+        sirada_ne_var=_metni_filtrele(_alan(haber, "sirada_ne_var"), ayarlar),
         trend_karti=trend_karti,
-        sana_etkisi=dogrula.ovguyu_ele(_alan(haber, "sana_etkisi")),
-        etkilesim_sorusu=dogrula.ovguyu_ele(_alan(haber, "etkilesim_sorusu")),
+        sana_etkisi=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "sana_etkisi")), ayarlar),
+        etkilesim_sorusu=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "etkilesim_sorusu")), ayarlar),
     )
 
     # --- %100 SAF NATIVE 9:16 (1080x1920) ÜRETİM (4:5 tamamen kaldırıldı) ---

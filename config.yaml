@@ -255,6 +255,12 @@ genel:
   # false yaparsan gece de insan onayı beklenir (eski davranış).
   gece_otomatik_yayin: false
 
+  # 7/24 Akıllı Otomatik Yayın (30 Kas 2026, kullanıcı kararı):
+  #   - 9+ puanlı haber (K0-K4 + gerçek basın foto + Vision güvenli) anında (2 tane varsa 5 dk arayla)
+  #   - 8 puanlı haber (gizli_oncelik kazananı, 1 adet) 30 dk müdahale süresiyle
+  #   - 3 haber turu boyunca yayın olmazsa en iyi 7 puanlı haber 30 dk süreyle (6 ve altı oto çıkmaz)
+  otomatik_yayin_aktif: true
+
   # İkinci kaynak teyidi hangi ağırlıktan itibaren GEREKMESİN.
   # TRT Haber ve BBC Türkçe 10, Anadolu Ajansı 9 — kurumsal yayıncı,
   # kendi teyit süreçleri var. Ölçüldü: aynı olayı iki kaynağın aynı
@@ -1114,6 +1120,9 @@ icerik_filtresi:
     - infaz
     - idam
     - ceset
+    - otopsi
+    - morg
+    - kanlı
     # Önceden var olanlar
     - intihar
     - tecavüz

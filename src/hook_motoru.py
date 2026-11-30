@@ -351,14 +351,15 @@ def ciz_minimal_vurgu(
     # ÜST ÜSTE BİNDİRİYORDU. Bu, projedeki "aynı kural iki yerde yaşıyor"
     # tuzağının sayı hâli: punto bir yerde, ona bağlı aralık başka yerde.
     satir_y = int(f_title.size * 1.1)
-    govde_h = ust + satir_y + int(f_title.size * 1.35)
+    govde_h = ust + (satir_y + int(f_title.size * 1.35) if t2 else int(f_title.size * 1.35))
 
     shadow = Image.new("RGBA", (minimal_alan + 60, govde_h + 60), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(shadow)
     if kicker:
         sdraw.text((30, 20), kicker, font=f_kicker, fill=(0, 0, 0, 255))
     sdraw.text((30, 20 + ust), t1, font=f_title, fill=(0, 0, 0, 255))
-    sdraw.text((30, 20 + ust + satir_y), t2, font=f_title, fill=(0, 0, 0, 255))
+    if t2:
+        sdraw.text((30, 20 + ust + satir_y), t2, font=f_title, fill=(0, 0, 0, 255))
     shadow = shadow.filter(ImageFilter.GaussianBlur(14))
     out.paste(shadow, (x - 30, y - 20), shadow)
 
@@ -366,7 +367,8 @@ def ciz_minimal_vurgu(
     if kicker:
         draw.text((x, y), kicker, font=f_kicker, fill=renk)
     draw.text((x, y + ust), t1, font=f_title, fill=WHITE)
-    draw.text((x, y + ust + satir_y), t2, font=f_title, fill=renk)
+    if t2:
+        draw.text((x, y + ust + satir_y), t2, font=f_title, fill=renk)
 
     return out
 
@@ -575,7 +577,39 @@ def _son_dakika_esigini_geciyor(haber: dict) -> bool:
         return False
 
 
-def hook_olustur(haber: dict) -> dict | None:
+_FILTRE_KOKLERI_ONBELLEK: tuple[bool, list[str]] | None = None
+
+
+def _gorsel_filtrele(metin: str, ayarlar: dict | None = None) -> str:
+    """Kanca/vurgu metnini kapak OCR hassasiyeti için `metni_yumusat`tan geçirir."""
+    if not metin:
+        return ""
+    global _FILTRE_KOKLERI_ONBELLEK
+    try:
+        from . import filtre
+        f_ayar = (ayarlar or {}).get("icerik_filtresi") if isinstance(ayarlar, dict) else None
+        if isinstance(f_ayar, dict):
+            aktif = bool(f_ayar.get("aktif") and f_ayar.get("gorselde"))
+            kokler = list(f_ayar.get("yumusatilacak", []) or [])
+        else:
+            if _FILTRE_KOKLERI_ONBELLEK is None:
+                import yaml
+                from pathlib import Path as _P
+                cfg = yaml.safe_load((_P(__file__).parent.parent / "config.yaml").read_text(encoding="utf-8"))
+                fc = cfg.get("icerik_filtresi") or {}
+                _FILTRE_KOKLERI_ONBELLEK = (
+                    bool(fc.get("aktif") and fc.get("gorselde")),
+                    list(fc.get("yumusatilacak", []) or []),
+                )
+            aktif, kokler = _FILTRE_KOKLERI_ONBELLEK
+        if aktif and kokler:
+            return filtre.metni_yumusat(metin, kokler)
+    except Exception:                                   # noqa: BLE001
+        pass
+    return metin
+
+
+def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
     """
     Haber verisinden akıllı editoryal hook konfigürasyonunu çıkarır.
     Format, renk ve başlık metinlerini otomatik belirler.
@@ -647,12 +681,11 @@ def hook_olustur(haber: dict) -> dict | None:
             num_part = v_sayi_str
             unit_part = ""
 
-    # 3. ÖNCELİK: Gemini kanca alanı (gövdeden gelen kilit detay)
-    kanca = (haber.get("kanca") or "").strip()
-    if kanca:
+    # 3. ÖNCELİK: Gemini kanca alanı (gövdeden gelen merak/etki detayı)
+    kanca_ham = (haber.get("kanca") or "").strip()
+    if kanca_ham:
+        kanca = _gorsel_filtrele(kanca_ham, ayarlar)
         t1, t2 = _dengeli_bol(tr_upper(kanca).split())
-        if not t2:
-            t2 = tr_upper(haber.get("gorsel_konu") or "GÜNDEM")
         # ⚠️ A KURALI — KULLANICI KARARI: kanca başlığı tekrarlıyorsa HİÇ
         # ÇİZİLMEZ. Bilgi eklemeyen bir kanca gürültüdür.
         if _basliktan_farkli_mi(t1, t2, baslik_ham):
@@ -661,14 +694,14 @@ def hook_olustur(haber: dict) -> dict | None:
                 v_sayi
                 and num_part
                 and v_etiket
-                and not _baslikta_sayi_var_mi(kanca)
+                and not _baslikta_sayi_var_mi(kanca_ham)
                 and _basliktan_farkli_mi(t1, t2, str(v_etiket))
             ):
                 return {
                     "format": "stat_punch",
                     "num_txt": num_part,
                     "unit_txt": unit_part,
-                    "lbl_txt": tr_upper(str(v_etiket)),
+                    "lbl_txt": tr_upper(_gorsel_filtrele(str(v_etiket), ayarlar)),
                     "t1": t1,
                     "t2": t2,
                 }
@@ -680,10 +713,11 @@ def hook_olustur(haber: dict) -> dict | None:
             }
 
     # 4. Sayısal Vurgu Varsa (stat_punch) — kanca yoksa ve başlıkta sayı yoksa
-    if not kanca and v_sayi and num_part:
-        if v_etiket and len(str(v_etiket).split()) >= 2:
-            t1_v, t2_v = _dengeli_bol(tr_upper(str(v_etiket)).split())
-            if t2_v and _basliktan_farkli_mi(t1_v, t2_v, baslik_ham):
+    if not kanca_ham and v_sayi and num_part:
+        v_etiket_temiz = _gorsel_filtrele(str(v_etiket or ""), ayarlar)
+        if v_etiket_temiz and len(v_etiket_temiz.split()) >= 2:
+            t1_v, t2_v = _dengeli_bol(tr_upper(v_etiket_temiz).split())
+            if _basliktan_farkli_mi(t1_v, t2_v, baslik_ham):
                 ust_lbl = kicker.replace("● ", "").strip() if kicker else "KİLİT VERİ"
                 return {
                     "format": "stat_punch",
@@ -694,36 +728,7 @@ def hook_olustur(haber: dict) -> dict | None:
                     "t2": t2_v,
                 }
 
-        t1, t2 = _basliktan_hook_metinleri(
-            baslik_ham,
-            haber.get("gorsel_konu") or ""
-        )
-        if _basliktan_farkli_mi(t1, t2, baslik_ham):
-            return {
-                "format": "stat_punch",
-                "num_txt": num_part,
-                "unit_txt": unit_part,
-                "lbl_txt": tr_upper(v_etiket or "KİLİT VERİ"),
-                "t1": t1,
-                "t2": t2,
-            }
-
-    # 5. Kancasız Eski Kayıtlar İçin Başlıktan Türetme (Yedek)
-    if not kanca:
-        t1, t2 = _basliktan_hook_metinleri(
-            baslik_ham,
-            haber.get("gorsel_konu") or ""
-        )
-        if not t2:
-            t2 = tr_upper(haber.get("gorsel_konu") or "GÜNDEM")
-        if _basliktan_farkli_mi(t1, t2, baslik_ham):
-            return {
-                "format": "minimal_vurgu",
-                "kicker": kicker,
-                "t1": t1,
-                "t2": t2,
-            }
-
+    # ⚠️ Kanca boşsa başlıktan "...'DEN RESMİ AÇIKLAMA" / "GÜNDEM" gibi kuru dolgu UYDURMA; çizilmez.
     return None
 
 
@@ -769,7 +774,7 @@ def hook_uygula(
     """
     Verilen kapak görseline akıllı konumlandırmayla editoryal hook'u çizer.
     """
-    hook_veri = hook_olustur(haber)
+    hook_veri = hook_olustur(haber, ayarlar=ayarlar)
     if not hook_veri:
         return gorsel
 
