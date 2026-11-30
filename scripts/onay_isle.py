@@ -313,7 +313,12 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
         bool(paylas_th),
         bool(paylas_tw),
     ])
-    video_adimi = 1 if ((paylas_yt or paylas_tt or paylas_tt_video or paylas_fb_reels or paylas_reels or ses_modu) and urller) else 0
+    video_gerekli = bool(
+        (paylas_yt or paylas_tt_video or paylas_fb_reels or paylas_reels or ses_modu
+         or (paylas_tt and len(urller) < 2))
+        and urller
+    )
+    video_adimi = 1 if video_gerekli else 0
     toplam_yayin_adimi = max(1, kanallar_sayisi + video_adimi + 1)
     guncel_yayin_adimi = 1
 
@@ -375,7 +380,7 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
     # 1. Ortak Video Üretimi
     # - TikTok ve Instagram Reels (Telegram): SESSİZ video (trend müzik ekleyebilmek için)
     # - YouTube Shorts ve Facebook Reels: MÜZİKLİ sesli video
-    if (paylas_yt or paylas_tt or paylas_tt_video or paylas_fb_reels or paylas_reels or ses_modu) and urller:
+    if video_gerekli:
         if mesaj_id:
             telegram_bot.durum_guncelle(
                 mesaj_id,
@@ -844,7 +849,7 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
         _bildir("twitter", "⏳ Yükleniyor...")
         try:
             son_dakika_mi = bool(haberler[0]["son_dakika"]) if haberler else False
-            if len(haberler) > 1 or (son_dakika_mi and len(urller_4_5) > 1):
+            if len(haberler) > 1 or len(urller_4_5) > 1:
                 tw_id, tw_adet = twitter.zincir_yayinla(haberler, urller_4_5, ayarlar, son_dakika=son_dakika_mi)
                 with _lock:
                     tw_gonderi_id = tw_id
@@ -918,16 +923,24 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
     # ⚠️ GÖLGE ÇAPRAZ TABLOSU: yayın kararı da günlüğe düşmeli, yoksa
     # tablonun yarısı boş kalır ("insan yayınladı ama katman ne derdi"
     # hücresi otomatik yayın kararının asıl dayanağı).
-    for _h in (haberler or []):
-        _hh = dict(_h) if hasattr(_h, "keys") else (_h or {})
-        _ham = str(_hh.get("golge_karar") or "")
-        _k, _, _n = _ham.partition("|")
-        db.red_gunlugune_yaz(con, _hh, "yayin", basan=basan, golge=(_k, _n))
+    # Otomatik spor bültenleri ve piyasa bülteni haber havuzunu etkilemez.
+    _oto_haber_disi = bool(haberler) and all(
+        ((dict(_h) if hasattr(_h, "keys") else (_h or {})).get("tur") or "") in ("ekonomi", "spor_otomatik")
+        or ((dict(_h) if hasattr(_h, "keys") else (_h or {})).get("detay_sablonu") or "") in ("spor_kadro", "spor_mac_sonu")
+        for _h in (haberler or [])
+    )
+    if not _oto_haber_disi:
+        for _h in (haberler or []):
+            _hh = dict(_h) if hasattr(_h, "keys") else (_h or {})
+            _ham = str(_hh.get("golge_karar") or "")
+            _k, _, _n = _ham.partition("|")
+            db.red_gunlugune_yaz(con, _hh, "yayin", basan=basan, golge=(_k, _n))
     con.commit()
 
-    # Her haber (elle veya otomatik) yayınlandığında 3-tur boş sayacını sıfırla (Piyasa Bülteni hariç).
+    # Her haber (elle veya otomatik) yayınlandığında 3-tur boş sayacını sıfırla
+    # (Piyasa Bülteni ve otomatik spor kadro/maç sonu yayınları hariç).
     try:
-        if any((dict(_h).get("tur") or "") != "ekonomi" for _h in (haberler or [])):
+        if haberler and not _oto_haber_disi:
             from src import otomatik_onay
             otomatik_onay.bos_tur_sayacini_sifirla(con)
         if mesaj_id:
@@ -1077,7 +1090,7 @@ def zinciri_tamamla(con, ayarlar) -> int:
             urller.insert(0, kart_satir["deger"])
 
     son_dakika_mi = bool(haberler[0]["son_dakika"])
-    if son_dakika_mi:
+    if son_dakika_mi or len(haberler) == 1:
         for h in haberler:
             urller.extend(_detay_urlleri(h["detay_url"]))
 
@@ -1148,7 +1161,10 @@ def kanal_telafi_et(con, ayarlar: dict, haberler: list, mesaj_id: int, kanal: st
     urller_4_5 = instagram.gorselleri_4_5_yap(urller, ayarlar)
 
     # Caption metni
-    if ilk_h_dict.get("tur") == "ekonomi" and ilk_h_dict.get("ig_caption"):
+    if (
+        (ilk_h_dict.get("tur") == "ekonomi" or ilk_h_dict.get("detay_sablonu") in ("spor_kadro", "spor_mac_sonu"))
+        and ilk_h_dict.get("ig_caption")
+    ):
         metin = ilk_h_dict["ig_caption"]
     elif son_dakika_mi or len(haberler) == 1:
         metin = caption.son_dakika_caption(haberler[0], _sonuclari_kur(haberler), ayarlar)

@@ -742,12 +742,21 @@ def twitter_zincir_metinleri(
     ilk_h = dict(haberler[0])
     tur_turu = ilk_h.get("tur", "")
 
-    # 1. Durum: Tekil haber çoklu slayt Flood'u (Son Dakika veya 2+ slaytlı tekil haber)
-    if son_dakika or bool(ilk_h.get("son_dakika")) or (len(haberler) == 1 and ((urller and len(urller) > 1) or ilk_h.get("detay_metni"))):
+    # 1. Durum: Tekil haber çoklu slayt Flood'u (Son Dakika, Spor Kadro/Sonuç veya 2+ slaytlı tekil haber)
+    sablon = (ilk_h.get("detay_sablonu") or "").strip()
+    spor_oto_mu = sablon in ("spor_kadro", "spor_mac_sonu")
+    if son_dakika or bool(ilk_h.get("son_dakika")) or spor_oto_mu or (len(haberler) == 1 and ((urller and len(urller) > 1) or ilk_h.get("detay_metni"))):
         baslik = (ilk_h.get("ig_baslik") or ilk_h.get("baslik_orj") or "").strip()
         ozet = (ilk_h.get("slayt_ozet") or "").strip()
         kaynak = kaynak_gosterim_adi(ilk_h.get("kaynak", ""), ayarlar or {})
-        on_ek = "🚨 SON DAKİKA | " if (son_dakika or bool(ilk_h.get("son_dakika"))) else "📰 "
+        if sablon == "spor_kadro":
+            on_ek = "📋 İLK 11 | "
+        elif sablon == "spor_mac_sonu":
+            on_ek = "⚽ MAÇ SONUCU | "
+        elif son_dakika or bool(ilk_h.get("son_dakika")):
+            on_ek = "🚨 SON DAKİKA | "
+        else:
+            on_ek = "📰 "
 
         # 1. Tweet: Manşet & Ana Özet (1. Slayt Görseli ile eşleşir)
         tweet1 = f"{on_ek}{baslik}\n\n📌 {ozet}" if ozet else f"{on_ek}{baslik}"
@@ -777,7 +786,8 @@ def twitter_zincir_metinleri(
             else:
                 break
 
-            tw_detay = f"🔍 Detay ({idx + 1}):\n\n{p}"
+            baslik_detay = "📋 İlk 11'ler" if (sablon == "spor_kadro" and idx == 0) else f"🔍 Detay ({idx + 1})"
+            tw_detay = f"{baslik_detay}:\n\n{p}"
             if len(tw_detay) > 280:
                 tw_detay = tw_detay[:277] + "…"
             halkalar.append(tw_detay)

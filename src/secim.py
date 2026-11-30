@@ -517,13 +517,20 @@ def _gecmis_sorgula(con, ayarlar: dict, dahil_onerilen: bool = False):
             param_gun.append(f"-{gun} day")
     where_zaman = "(" + " OR ".join(zaman_parcalari) + ")" if zaman_parcalari else "1=1"
 
+    izole_filtre = []
+    if "detay_sablonu" in sutunlar:
+        izole_filtre.append("COALESCE(detay_sablonu, '') NOT IN ('spor_kadro', 'spor_mac_sonu')")
+    if "tur" in sutunlar:
+        izole_filtre.append("COALESCE(tur, '') != 'spor_otomatik'")
+    where_ek = (" AND " + " AND ".join(izole_filtre)) if izole_filtre else ""
+
     secim_kollar = ["ig_baslik", "baslik_orj"]
     if "ozet_orj" in sutunlar:
         secim_kollar.append("ozet_orj")
     return con.execute(
         f"""SELECT {', '.join(secim_kollar)} FROM haberler
            WHERE {where_durum}
-             AND {where_zaman}""",
+             AND {where_zaman}{where_ek}""",
         tuple(param_gun),
     ).fetchall()
 

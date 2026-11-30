@@ -1531,7 +1531,9 @@ def main(zorla_haber_id: int | None = None, elle: bool = False,
             "telegram_message_id = NULL, "
             "durum = CASE WHEN ig_baslik IS NOT NULL THEN 'metin_hazir' "
             "             ELSE 'yeni' END "
-            "WHERE durum = 'hata'"
+            "WHERE durum = 'hata' "
+            "AND COALESCE(tur, '') != 'spor_otomatik' "
+            "AND COALESCE(detay_sablonu, '') NOT IN ('spor_kadro', 'spor_mac_sonu')"
         ).rowcount
 
         # Yayınlanmamış ama son_dakika işareti takılı kalmış haberler

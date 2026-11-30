@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sqlite3
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,6 +35,7 @@ from . import (
     db,
     fetch_kadro,
     fetch_kulup_logo,
+    filtre,
     generate_text,
     make_image,
     okunus,
@@ -46,6 +48,161 @@ load_dotenv()
 log = logging.getLogger(__name__)
 
 KOK = Path(__file__).resolve().parent.parent
+
+# Otomatik spor yayın kanal listeleri (haber otomasyonundan tamamen izole)
+SPOR_KADRO_KANALLARI = "ig,story,threads,facebook,twitter,tiktok"
+SPOR_MAC_SONU_KANALLARI = "reels,story,threads,facebook,twitter,youtube,tiktok,ses_muzikli"
+
+
+def _spor_otomatik_yayin_acik_mi(ayarlar: dict | None) -> bool:
+    """Maç önü kadro ve maç sonu bültenlerinin otomatik yayınlanıp yayınlanmayacağını döner."""
+    return bool(((ayarlar or {}).get("genel") or {}).get("spor_otomatik_yayin", True))
+
+
+def _ayar_yaz(con: sqlite3.Connection, anahtar: str, deger: str) -> None:
+    """`ayarlar` tablosuna anahtar-değer çiftini atomik yazar (commit çağıranındır)."""
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+        (anahtar, deger),
+    )
+
+
+def _alarm_sil(con: sqlite3.Connection, anahtar: str) -> None:
+    """Tamamlanmış veya geçersiz kalmış spor alarmını `ayarlar` tablosundan siler."""
+    con.execute("DELETE FROM ayarlar WHERE anahtar = ?", (anahtar,))
+
+
+def _onay_isle_yukle():
+    """Döngüsel import oluşturmadan `scripts.onay_isle` modülünü yükler."""
+    if str(KOK) not in sys.path:
+        sys.path.insert(0, str(KOK))
+    from scripts import onay_isle
+    return onay_isle
+
+
+def _spor_haberi_kaydet(
+    con: sqlite3.Connection,
+    *,
+    baslik: str,
+    link: str,
+    spot: str,
+    caption_metni: str,
+    detay_metni: str,
+    detay_sablonu: str,
+    sablon_verisi: dict,
+    yol_kapak: Path,
+    urller: list[str],
+    onem_puani: int = 8,
+) -> int:
+    """Spor bültenini haber otomasyonundan tamamen izole (`son_dakika=0`, `tur='spor_otomatik'`) kaydeder."""
+    cursor = con.execute(
+        """INSERT OR REPLACE INTO haberler (
+            kaynak, kategori, agirlik, baslik_orj, link, ozet_orj,
+            ig_baslik, slayt_ozet, ig_caption, detay_metni, onem_puani,
+            detay_sablonu, sablon_verisi, gorsel_yolu, gorsel_url,
+            story_url, detay_url, son_dakika, tur, durum,
+            yayin_tarihi, cekilme_zamani, gonderim_zamani
+        ) VALUES (
+            'Daily Brief Spor', 'spor', 10, ?, ?, ?,
+            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?,
+            ?, ?, 0, 'spor_otomatik', 'onay_bekliyor',
+            datetime('now'), datetime('now'), datetime('now')
+        )""",
+        (
+            baslik,
+            link,
+            spot,
+            baslik,
+            spot,
+            caption_metni,
+            detay_metni,
+            onem_puani,
+            detay_sablonu,
+            json.dumps(sablon_verisi, ensure_ascii=False),
+            str(yol_kapak),
+            urller[0],
+            urller[0],
+            json.dumps(urller[1:]),
+        ),
+    )
+    haber_id = cursor.lastrowid
+    _ayar_yaz(con, f"tur_gorselleri_{haber_id}", json.dumps(urller))
+    con.commit()
+    return haber_id
+
+
+def _spor_sonucu_sun_veya_yayinla(
+    con: sqlite3.Connection,
+    ayarlar: dict,
+    *,
+    haber_id: int,
+    urller: list[str],
+    slayt_basliklar: list[str],
+    onay_mesaji: str,
+    oto_mesaji: str,
+    kanallar: str,
+    basan_etiket: str,
+    tur_etiket: str,
+    telegrama_gonder: bool,
+    otomatik_yayin: bool,
+) -> bool:
+    """Slaytları Telegram'a iletir; otomatik modda kanallara yayınlar, yoksa onay menüsü açar."""
+    if not telegrama_gonder:
+        return True
+
+    telegram_bot.slaytlari_gonder(urller, basliklar=slayt_basliklar)
+
+    if not otomatik_yayin:
+        menu = telegram_bot.ana_menu(adet=len(urller))
+        onay_mesaj_id = telegram_bot.mesaj_gonder(onay_mesaji, butonlar=menu["inline_keyboard"], html=True)
+        con.execute(
+            "UPDATE haberler SET telegram_message_id = ? WHERE id = ?",
+            (onay_mesaj_id, haber_id),
+        )
+        con.commit()
+        return True
+
+    onay_mesaj_id = telegram_bot.mesaj_gonder(oto_mesaji, html=True)
+    sutunlar = {col[1] for col in con.execute("PRAGMA table_info(haberler)").fetchall()}
+    if "yayin_kanallari" in sutunlar:
+        con.execute(
+            "UPDATE haberler SET telegram_message_id = ?, yayin_kanallari = ? WHERE id = ?",
+            (onay_mesaj_id, kanallar, haber_id),
+        )
+    else:
+        con.execute(
+            "UPDATE haberler SET telegram_message_id = ? WHERE id = ?",
+            (onay_mesaj_id, haber_id),
+        )
+    con.commit()
+
+    guncel_satir = dict(con.execute("SELECT * FROM haberler WHERE id = ?", (haber_id,)).fetchone())
+    try:
+        onay_isle = _onay_isle_yukle()
+        onay_isle.yayinla(
+            con,
+            ayarlar,
+            [guncel_satir],
+            onay_mesaj_id,
+            basan_etiket,
+            kanallar=kanallar,
+        )
+        return True
+    except Exception as e:
+        log.exception("Otomatik %s yayını başarısız (haber_id=%s): %s", tur_etiket, haber_id, e)
+        con.execute("UPDATE haberler SET durum = 'iptal' WHERE id = ?", (haber_id,))
+        con.commit()
+        try:
+            telegram_bot.mesaj_gonder(
+                f"⚠️ <b>Otomatik {html.escape(tur_etiket)} yayını başarısız oldu</b>\n\n"
+                f"<code>{html.escape(str(e)[:300])}</code>",
+                html=True,
+            )
+        except Exception:
+            pass
+        return False
 
 # 4 Büyükler standart slug ve arama anahtarları
 DORT_BUYUKLER = {
@@ -119,6 +276,7 @@ def gunun_maclari_icin_alarmlari_kur(
         h_name = f.get("teams", {}).get("home", {}).get("name", "")
         a_name = f.get("teams", {}).get("away", {}).get("name", "")
         status = f.get("fixture", {}).get("status", {}).get("short", "NS")
+        elapsed = f.get("fixture", {}).get("status", {}).get("elapsed") or 0
         mac_dt_str = f.get("fixture", {}).get("date", "")
         if not mac_dt_str:
             continue
@@ -134,13 +292,15 @@ def gunun_maclari_icin_alarmlari_kur(
         kadro_zamani = mac_dt - timedelta(minutes=40)
         anahtar_kadro = f"spor_alarm_kadro_{f_id}"
         zaten_yayinlandi = con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_kadro_{f_id}",)).fetchone()
+        kadro_penceresi_kapandi = (
+            status in ("FT", "AET", "PEN", "PST", "CANC", "ABD", "AWD", "WO", "HT", "2H", "ET", "BT", "P")
+            or (status == "1H" and elapsed > 15)
+        )
 
-        if not zaten_yayinlandi and status in ("NS", "TBD"):
-            con.execute(
-                "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
-                "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
-                (anahtar_kadro, kadro_zamani.isoformat()),
-            )
+        if zaten_yayinlandi or kadro_penceresi_kapandi:
+            _alarm_sil(con, anahtar_kadro)
+        elif status in ("NS", "TBD"):
+            _ayar_yaz(con, anahtar_kadro, kadro_zamani.isoformat())
             ttl = max(3600, int((mac_dt - simdi).total_seconds()) + 7200)
             alarmlar.append({
                 "anahtar": f"plan:spor_kadro:{f_id}",
@@ -149,17 +309,28 @@ def gunun_maclari_icin_alarmlari_kur(
                 "tanim": f"{h_name} vs {a_name} Kadro (Maçtan 40 dk önce)",
             })
 
-        # 2. MAÇ SONU ALARMI: Maç başlangıcından 105 dakika sonrası
-        macsonu_zamani = mac_dt + timedelta(minutes=105)
+        # 2. MAÇ SONU ALARMI: Maç başlangıcından 105 dakika sonrası (veya FT + 15 dk)
         anahtar_macsonu = f"spor_alarm_macsonu_{f_id}"
         zaten_macsonu = con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_mac_sonu_{f_id}",)).fetchone()
+        mac_iptal = status in ("PST", "CANC", "ABD", "AWD", "WO")
 
-        if not zaten_macsonu:
-            con.execute(
-                "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
-                "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
-                (anahtar_macsonu, macsonu_zamani.isoformat()),
-            )
+        if zaten_macsonu or mac_iptal:
+            _alarm_sil(con, anahtar_macsonu)
+        else:
+            macsonu_zamani = mac_dt + timedelta(minutes=105)
+            bitis_satir = con.execute(
+                "SELECT deger FROM ayarlar WHERE anahtar = ?",
+                (f"spor_mac_bitti_zamani_{f_id}",),
+            ).fetchone()
+            if bitis_satir and bitis_satir["deger"]:
+                try:
+                    bitis_dt = datetime.fromisoformat(bitis_satir["deger"])
+                    if bitis_dt.tzinfo is None:
+                        bitis_dt = bitis_dt.replace(tzinfo=timezone.utc)
+                    macsonu_zamani = bitis_dt + timedelta(minutes=15)
+                except Exception:
+                    pass
+            _ayar_yaz(con, anahtar_macsonu, macsonu_zamani.isoformat())
             ttl_ms = max(3600, int((macsonu_zamani - simdi).total_seconds()) + 7200)
             alarmlar.append({
                 "anahtar": f"plan:spor_macsonu:{f_id}",
@@ -215,10 +386,12 @@ def kadro_haberi_hazirla_ve_sun(
     con: sqlite3.Connection,
     ayarlar: dict,
     telegrama_gonder: bool = True,
+    otomatik_yayin: bool = False,
 ) -> dict | None:
     """
     4 Büyüklerin maçından önce resmi ilk 11'ler açıklandığında 2 slaytlık
-    Carousel gönderisini hazırlar ve Telegram onay grubuna sunar.
+    Carousel gönderisini hazırlar; `otomatik_yayin=True` ise doğrudan kanallara yayınlar,
+    aksi hâlde Telegram onay grubuna sunar.
     """
     anahtar_yayin = f"spor_kadro_{fixture_id}"
     zaten = con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (anahtar_yayin,)).fetchone()
@@ -278,11 +451,13 @@ def kadro_haberi_hazirla_ve_sun(
 
     url_kapak = yukleme_sonuclari[0]["url"]
     url_kadro = yukleme_sonuclari[1]["url"]
+    urller = [url_kapak, url_kadro]
 
     # 3. Instagram & Sosyal Medya Açıklama Metni (SIFIR MARKDOWN KURALI)
     ev_11_str = ", ".join(kadro_verisi.get("ev_kadro", [])[:11])
     dep_11_str = ", ".join(kadro_verisi.get("deplasman_kadro", [])[:11])
-    caption_metni = (
+    detay_metni = f"{ev_ad} İlk 11: {ev_11_str}\n{dep_ad} İlk 11: {dep_11_str}".strip()
+    caption_metni = filtre.markdown_temizle(
         f"{baslik}\n\n"
         f"{spot}\n\n"
         f"{ev_ad} İlk 11: {ev_11_str}\n\n"
@@ -291,68 +466,59 @@ def kadro_haberi_hazirla_ve_sun(
         f"#DailyBrief #{fetch_kulup_logo.takim_slug_yap(ev_ad)} #{fetch_kulup_logo.takim_slug_yap(dep_ad)} #SüperLig #Kadro"
     )
 
-    # 4. Veritabanına Kaydet
-    cursor = con.execute(
-        """INSERT OR REPLACE INTO haberler (
-            kaynak, kategori, agirlik, baslik_orj, link, ozet_orj,
-            ig_baslik, slayt_ozet, ig_caption, detay_sablonu, sablon_verisi,
-            gorsel_yolu, gorsel_url, story_url, detay_url, son_dakika,
-            durum, yayin_tarihi, cekilme_zamani
-        ) VALUES (
-            'Daily Brief Spor', 'spor', 10, ?, ?, ?,
-            ?, ?, ?, 'spor_kadro', ?,
-            ?, ?, ?, ?, 1,
-            'onay_bekliyor', datetime('now'), datetime('now')
-        )""",
-        (
-            baslik,
-            f"https://dailybrief.co/kadro/{fixture_id}",
-            spot,
-            baslik,
-            spot,
-            caption_metni,
-            json.dumps(kadro_verisi, ensure_ascii=False),
-            str(yol_kapak),
-            url_kapak,
-            url_kapak,
-            json.dumps([url_kadro]),
-        ),
+    # 4. Veritabanına Kaydet (haber otomasyonundan tamamen izole)
+    haber_id = _spor_haberi_kaydet(
+        con,
+        baslik=baslik,
+        link=f"https://dailybrief.co/kadro/{fixture_id}",
+        spot=spot,
+        caption_metni=caption_metni,
+        detay_metni=detay_metni,
+        detay_sablonu="spor_kadro",
+        sablon_verisi=kadro_verisi,
+        yol_kapak=yol_kapak,
+        urller=urller,
+        onem_puani=8,
     )
-    haber_id = cursor.lastrowid
 
-    # Slayt URL'lerini ayarlar tablosuna eşle (onay_isle.py bu anahtarları okur)
-    con.execute(
-        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
-        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
-        (f"tur_gorselleri_{haber_id}", json.dumps([url_kapak, url_kadro])),
+    # 5. Telegram'a Sun veya Otomatik Yayınla
+    mac_bilgisi = html.escape(kadro_verisi.get("mac_bilgisi", "") or "")
+    onay_bilgi = (
+        f"📋 <b>RESMİ MAÇ KADROSU ONAYI</b>\n\n"
+        f"⚽ <b>{html.escape(baslik)}</b>\n\n"
+        f"⏱️ Başlama Saati: {html.escape(str(saat))}\n"
+        f"🏟️ {mac_bilgisi}\n\n"
+        f"📌 <i>Bu gönderi Carousel olarak (IG, Threads, FB, X) paylaşılacaktır.</i>"
     )
+    oto_bilgi = (
+        f"⚡ <b>OTOMATİK MAÇ KADROSU YAYINLANIYOR</b>\n\n"
+        f"⚽ <b>{html.escape(baslik)}</b>\n"
+        f"⏱️ Başlama Saati: {html.escape(str(saat))}\n"
+        f"🏟️ {mac_bilgisi}\n\n"
+        f"📤 Kanallar: IG Carousel, Story, Facebook, Threads, X, TikTok Carousel"
+    )
+    basarili = _spor_sonucu_sun_veya_yayinla(
+        con,
+        ayarlar,
+        haber_id=haber_id,
+        urller=urller,
+        slayt_basliklar=[baslik, "İlk 11 Kadrosu"],
+        onay_mesaji=onay_bilgi,
+        oto_mesaji=oto_bilgi,
+        kanallar=SPOR_KADRO_KANALLARI,
+        basan_etiket="otomatik (spor kadro)",
+        tur_etiket="maç kadrosu",
+        telegrama_gonder=telegrama_gonder,
+        otomatik_yayin=otomatik_yayin,
+    )
+    if not basarili:
+        return None
+
+    # İşlendi olarak işaretle ve bekleyen KV alarmını temizle
+    _ayar_yaz(con, anahtar_yayin, datetime.now(timezone.utc).isoformat())
+    _alarm_sil(con, f"spor_alarm_kadro_{fixture_id}")
     con.commit()
-
-    # 5. Telegram Onay Grubuna Sun
-    if telegrama_gonder:
-        telegram_bot.slaytlari_gonder([url_kapak, url_kadro], basliklar=[baslik, "İlk 11 Kadrosu"])
-        ana_bilgi = (
-            f"📋 <b>RESMİ MAÇ KADROSU ONAYI</b>\n\n"
-            f"⚽ <b>{baslik}</b>\n\n"
-            f"⏱️ Başlama Saati: {saat}\n"
-            f"🏟️ {kadro_verisi.get('mac_bilgisi', '')}\n\n"
-            f"📌 <i>Bu gönderi Carousel olarak (IG, Threads, FB, X) paylaşılacaktır.</i>"
-        )
-        menu = telegram_bot.ana_menu(adet=2)
-        onay_mesaj_id = telegram_bot.mesaj_gonder(ana_bilgi, butonlar=menu["inline_keyboard"], html=True)
-        con.execute(
-            "UPDATE haberler SET telegram_message_id = ? WHERE id = ?",
-            (onay_mesaj_id, haber_id),
-        )
-
-    # İşlendi olarak işaretle
-    con.execute(
-        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
-        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
-        (anahtar_yayin, datetime.now(timezone.utc).isoformat()),
-    )
-    con.commit()
-    log.info("Fikstür #%s kadro carousel postu başarıyla hazırlandı (haber_id=%s).", fixture_id, haber_id)
+    log.info("Fikstür #%s kadro carousel postu başarıyla tamamlandı (haber_id=%s, oto=%s).", fixture_id, haber_id, otomatik_yayin)
     return haber
 
 
@@ -365,13 +531,14 @@ def mac_sonu_haberi_hazirla_ve_sun(
     con: sqlite3.Connection,
     ayarlar: dict,
     telegrama_gonder: bool = True,
+    otomatik_yayin: bool = False,
 ) -> dict | None:
     """
     Maç bittikten en az 15 dakika sonra çalışan maç sonu bülten motoru:
       - API-Football'dan skor, goller, kartlar ve istatistikleri çeker.
       - Gemini ile editoryal maç hikayesi, analiz ve puan tablosu metnini yazar.
-      - 3 Slaytlık infografik seti ve ElevenLabs Alex seslendirmeli dikey video üretir.
-      - Telegram'a videolu onay kartı sunar.
+      - 3 Slaytlık infografik seti üretir; `otomatik_yayin=True` ise ElevenLabs
+        seslendirmeli Reels + Shorts + FB Reels + Carousel kanallarına otomatik dağıtır.
     """
     anahtar_yayin = f"spor_mac_sonu_{fixture_id}"
     zaten = con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (anahtar_yayin,)).fetchone()
@@ -422,7 +589,7 @@ def mac_sonu_haberi_hazirla_ve_sun(
             dakika = ev.get("time", {}).get("elapsed", "")
             oyuncu = ev.get("player", {}).get("name", "")
             takim = ev.get("team", {}).get("name", "")
-            detail = ev.get("detail", "")
+            detail = ev.get("detail") or ""
             ek = " (P)" if "Penalty" in detail else (" (KK)" if "Own Goal" in detail else "")
             goller.append(f"{dakika}' {oyuncu}{ek} ({takim})")
 
@@ -475,6 +642,10 @@ Sadece saf JSON döndür."""
 
     try:
         metinler = generate_text.gemini_cagir(prompt, ayarlar)
+        if isinstance(metinler, list) and metinler and isinstance(metinler[0], dict):
+            metinler = metinler[0]
+        if not isinstance(metinler, dict):
+            raise ValueError("Gemini yanıtı sözlük formatında değil")
     except Exception as e:
         log.error("Gemini maç sonu metin üretiminde hata: %s", e)
         # Güvenli fallback metni
@@ -490,8 +661,15 @@ Sadece saf JSON döndür."""
             "sana_etkisi": "Süper Lig puan durumunda sıralama güncellendi.",
         }
 
-    baslik = metinler.get("ig_baslik") or f"{ev_ad} {skor_str} {dep_ad}"
-    spot = metinler.get("slayt_ozet") or ""
+    baslik = filtre.markdown_temizle(metinler.get("ig_baslik") or f"{ev_ad} {skor_str} {dep_ad}")
+    spot = filtre.markdown_temizle(metinler.get("slayt_ozet") or "")
+    detay_metni_temiz = filtre.markdown_temizle(metinler.get("detay_metni") or "")
+    neden_onemli_temiz = filtre.markdown_temizle(metinler.get("neden_onemli") or "") or None
+    sana_etkisi_temiz = filtre.markdown_temizle(metinler.get("sana_etkisi") or "") or None
+    try:
+        onem_puani_degeri = int(metinler.get("onem_puani") or 9)
+    except (TypeError, ValueError):
+        onem_puani_degeri = 9
 
     cikti_klasor = KOK / "data" / "output"
     cikti_klasor.mkdir(parents=True, exist_ok=True)
@@ -520,11 +698,11 @@ Sadece saf JSON döndür."""
 
     # Detay Slaytları (Pillow Tipografi Motoru: 1080x1920 4:5 Safe Area)
     detay_sayfalar = make_image.detay_sayfalara_bol(
-        metinler.get("detay_metni", ""),
+        detay_metni_temiz,
         ayarlar,
         vurgu=(skor_str, "Maç Sonucu"),
-        neden_onemli=metinler.get("neden_onemli"),
-        sana_etkisi=metinler.get("sana_etkisi"),
+        neden_onemli=neden_onemli_temiz,
+        sana_etkisi=sana_etkisi_temiz,
     )
 
     detay_yollari = [yol_kapak]
@@ -533,7 +711,7 @@ Sadece saf JSON döndür."""
     for i, satirlar in enumerate(detay_sayfalar[:2], start=2):
         story_d = make_image.story_detay(
             baslik,
-            metinler.get("detay_metni", ""),
+            detay_metni_temiz,
             "Daily Brief Spor",
             ayarlar,
             kategori="spor",
@@ -548,9 +726,11 @@ Sadece saf JSON döndür."""
     # Görselleri CDN'e yükle
     yuklenenler = upload_image.hepsini_yukle(detay_yollari, ayarlar)
     urller = [y["url"] for y in yuklenenler]
+    if not urller:
+        raise RuntimeError(f"Fikstür #{fixture_id} maç sonu görselleri CDN'e yüklenemedi!")
 
-    # Veritabanı kaydı
-    caption_metni = (
+    # Veritabanı kaydı (haber otomasyonundan tamamen izole)
+    caption_metni = filtre.markdown_temizle(
         f"{baslik}\n\n"
         f"{metinler.get('ig_caption', spot)}\n\n"
         f"⚽ Skor: {ev_ad} {skor_str} {dep_ad}\n"
@@ -558,66 +738,58 @@ Sadece saf JSON döndür."""
         f"#DailyBrief #MaçSonucu #SüperLig #{fetch_kulup_logo.takim_slug_yap(ev_ad)} #{fetch_kulup_logo.takim_slug_yap(dep_ad)}"
     )
 
-    cursor = con.execute(
-        """INSERT OR REPLACE INTO haberler (
-            kaynak, kategori, agirlik, baslik_orj, link, ozet_orj,
-            ig_baslik, slayt_ozet, ig_caption, detay_sablonu, sablon_verisi,
-            gorsel_yolu, gorsel_url, story_url, detay_url, son_dakika,
-            durum, yayin_tarihi, cekilme_zamani
-        ) VALUES (
-            'Daily Brief Spor', 'spor', 10, ?, ?, ?,
-            ?, ?, ?, 'spor_mac_sonu', ?,
-            ?, ?, ?, ?, 1,
-            'onay_bekliyor', datetime('now'), datetime('now')
-        )""",
-        (
-            baslik,
-            f"https://dailybrief.co/mac-sonu/{fixture_id}",
-            spot,
-            baslik,
-            spot,
-            caption_metni,
-            json.dumps(kapak_veri, ensure_ascii=False),
-            str(yol_kapak),
-            urller[0],
-            urller[0],
-            json.dumps(urller[1:]),
-        ),
+    haber_id = _spor_haberi_kaydet(
+        con,
+        baslik=baslik,
+        link=f"https://dailybrief.co/mac-sonu/{fixture_id}",
+        spot=spot,
+        caption_metni=caption_metni,
+        detay_metni=detay_metni_temiz,
+        detay_sablonu="spor_mac_sonu",
+        sablon_verisi=kapak_veri,
+        yol_kapak=yol_kapak,
+        urller=urller,
+        onem_puani=onem_puani_degeri,
     )
-    haber_id = cursor.lastrowid
 
-    con.execute(
-        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
-        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
-        (f"tur_gorselleri_{haber_id}", json.dumps(urller)),
+    # Telegram'a Sun veya Otomatik Yayınla
+    slayt_basliklar = [baslik, "Maçın Özeti & Goller", "Puan Durumu"][:len(urller)]
+    onay_bilgi = (
+        f"⚽ <b>RESMİ MAÇ SONU BÜLTENİ ONAYI</b>\n\n"
+        f"🏆 <b>{html.escape(baslik)}</b>\n\n"
+        f"⏱️ <b>Skor:</b> {html.escape(ev_ad)} {html.escape(skor_str)} {html.escape(dep_ad)}\n"
+        f"🥅 <b>Goller:</b> {html.escape(gol_ozeti)}\n\n"
+        f"📌 <i>Yayınla dediğinde video (Reels, Shorts, TikTok) ve 4:5 Carousel Akışı otomatik oluşturulup dağıtılacaktır.</i>"
     )
+    oto_bilgi = (
+        f"⚡ <b>OTOMATİK MAÇ SONU BÜLTENİ YAYINLANIYOR</b>\n\n"
+        f"🏆 <b>{html.escape(baslik)}</b>\n"
+        f"⏱️ <b>Skor:</b> {html.escape(ev_ad)} {html.escape(skor_str)} {html.escape(dep_ad)}\n"
+        f"🥅 <b>Goller:</b> {html.escape(gol_ozeti)}\n\n"
+        f"📤 Kanallar: IG Reels (🎙️ Sesli), Story, Facebook + Reels, Threads, X, Shorts, TikTok Carousel"
+    )
+    basarili = _spor_sonucu_sun_veya_yayinla(
+        con,
+        ayarlar,
+        haber_id=haber_id,
+        urller=urller,
+        slayt_basliklar=slayt_basliklar,
+        onay_mesaji=onay_bilgi,
+        oto_mesaji=oto_bilgi,
+        kanallar=SPOR_MAC_SONU_KANALLARI,
+        basan_etiket="otomatik (spor maç sonu)",
+        tur_etiket="maç sonu bülteni",
+        telegrama_gonder=telegrama_gonder,
+        otomatik_yayin=otomatik_yayin,
+    )
+    if not basarili:
+        return None
+
+    # İşlendi olarak kaydet ve bekleyen KV alarmını temizle
+    _ayar_yaz(con, anahtar_yayin, datetime.now(timezone.utc).isoformat())
+    _alarm_sil(con, f"spor_alarm_macsonu_{fixture_id}")
     con.commit()
-
-    # Telegram Onay Grubuna Sun (Slaytlar + Standart Ana Menü Butonları)
-    if telegrama_gonder:
-        telegram_bot.slaytlari_gonder(urller, basliklar=[baslik, "Maçın Özeti & Goller", "Puan Durumu"])
-        ana_bilgi = (
-            f"⚽ <b>RESMİ MAÇ SONU BÜLTENİ ONAYI</b>\n\n"
-            f"🏆 <b>{baslik}</b>\n\n"
-            f"⏱️ <b>Skor:</b> {ev_ad} {skor_str} {dep_ad}\n"
-            f"🥅 <b>Goller:</b> {gol_ozeti}\n\n"
-            f"📌 <i>Yayınla dediğinde video (Reels, Shorts, TikTok) ve 4:5 Carousel Akışı otomatik oluşturulup dağıtılacaktır.</i>"
-        )
-        menu = telegram_bot.ana_menu(adet=len(urller))
-        onay_mesaj_id = telegram_bot.mesaj_gonder(ana_bilgi, butonlar=menu["inline_keyboard"], html=True)
-        con.execute(
-            "UPDATE haberler SET telegram_message_id = ? WHERE id = ?",
-            (onay_mesaj_id, haber_id),
-        )
-
-    # İşlendi olarak kaydet
-    con.execute(
-        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
-        "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
-        (anahtar_yayin, datetime.now(timezone.utc).isoformat()),
-    )
-    con.commit()
-    log.info("Fikstür #%s maç sonu seslendirmeli bülteni hazırlandı (haber_id=%s).", fixture_id, haber_id)
+    log.info("Fikstür #%s maç sonu seslendirmeli bülteni tamamlandı (haber_id=%s, oto=%s).", fixture_id, haber_id, otomatik_yayin)
     return haber_kapak
 
 
@@ -764,6 +936,7 @@ def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gon
         return rapor
 
     simdi = datetime.now(timezone.utc)
+    oto_yayin = _spor_otomatik_yayin_acik_mi(ayarlar)
 
     for f in maclar:
         f_id = f.get("fixture", {}).get("id")
@@ -783,12 +956,21 @@ def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gon
                 if doldu:
                     log.info("Maç bitti ve 15 dk doldu (geçen: %.1f dk): %s", gecen, mac_tanim)
                     try:
-                        res = mac_sonu_haberi_hazirla_ve_sun(f_id, con, ayarlar, telegrama_gonder=telegrama_gonder)
+                        res = mac_sonu_haberi_hazirla_ve_sun(
+                            f_id,
+                            con,
+                            ayarlar,
+                            telegrama_gonder=telegrama_gonder,
+                            otomatik_yayin=oto_yayin,
+                        )
                         if res:
                             rapor["mac_sonu_hazirlanan"].append(mac_tanim)
                     except Exception as e_ms:
                         log.error("Maç sonu bülteni hazırlama hatası (%s): %s", mac_tanim, e_ms)
                 else:
+                    kalan_dk = max(1.0, 15.0 - gecen)
+                    _ayar_yaz(con, f"spor_alarm_macsonu_{f_id}", (simdi + timedelta(minutes=kalan_dk)).isoformat())
+                    con.commit()
                     log.info("Maç sonu 15 dk bekleme penceresinde (geçen: %.1f dk): %s", gecen, mac_tanim)
                     rapor["beklemede"].append(f"{mac_tanim} - {gecen:.1f}/15 dk")
             continue
@@ -820,7 +1002,13 @@ def otomatik_spor_taramasi(con: sqlite3.Connection, ayarlar: dict, telegrama_gon
 
                 if zaman_uygun:
                     try:
-                        res = kadro_haberi_hazirla_ve_sun(f_id, con, ayarlar, telegrama_gonder=telegrama_gonder)
+                        res = kadro_haberi_hazirla_ve_sun(
+                            f_id,
+                            con,
+                            ayarlar,
+                            telegrama_gonder=telegrama_gonder,
+                            otomatik_yayin=oto_yayin,
+                        )
                         if res:
                             rapor["kadro_hazirlanan"].append(mac_tanim)
                     except Exception as e_kd:
@@ -880,5 +1068,5 @@ def spor_durumu_raporu(con: sqlite3.Connection, ayarlar: dict) -> str:
             f"   📊 Durum: {bulten_str} (ID: <code>{f_id}</code>)\n"
         )
 
-    satirlar.append("<i>Kadro maçtan 1 saat önce Carousel; maç sonu haberi ise bitimden 15 dk sonra sesli Reels olarak otomatik hazırlanır.</i>")
+    satirlar.append("<i>Kadro maçtan 40 dk önce Carousel; maç sonu haberi ise bitimden 15 dk sonra sesli Reels + Carousel olarak otomatik hazırlanıp yayınlanır.</i>")
     return "\n".join(satirlar)

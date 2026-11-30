@@ -336,6 +336,13 @@ def _spor_alarmlari(con) -> list[dict]:
     satirlar = con.execute(
         "SELECT anahtar, deger FROM ayarlar WHERE anahtar LIKE 'spor_alarm_%'"
     ).fetchall()
+    tamamlananlar = {
+        r["anahtar"]
+        for r in con.execute(
+            "SELECT anahtar FROM ayarlar "
+            "WHERE anahtar LIKE 'spor_kadro_%' OR anahtar LIKE 'spor_mac_sonu_%'"
+        ).fetchall()
+    }
     sonuclar = []
     simdi = datetime.now(timezone.utc)
     for s in satirlar:
@@ -344,12 +351,15 @@ def _spor_alarmlari(con) -> list[dict]:
         if not v:
             continue
         try:
+            f_id = k.split("_")[-1]
+            tur = "kadro" if "kadro" in k else "macsonu"
+            tamam_anahtar = f"spor_kadro_{f_id}" if tur == "kadro" else f"spor_mac_sonu_{f_id}"
+            if tamam_anahtar in tamamlananlar:
+                continue
             dt = datetime.fromisoformat(v)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
             if (simdi - dt).total_seconds() < 10800:
-                f_id = k.split("_")[-1]
-                tur = "kadro" if "kadro" in k else "macsonu"
                 sonuclar.append({
                     "anahtar": f"plan:spor_{tur}:{f_id}",
                     "calisacak_zaman": dt.isoformat(),

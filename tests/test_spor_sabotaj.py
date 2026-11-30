@@ -772,6 +772,280 @@ def test_sabotaj_33_spor_komutu_api_hata_raporlar():
     print("  ✓ Sabotaj 33: /spor komutu API hatasında sahte 'maç yok' yerine uyarı dönüyor")
 
 
+def _tam_db() -> sqlite3.Connection:
+    """Prodüksiyon şemasıyla birebir aynı bellek içi test veritabanı kurar."""
+    con = sqlite3.connect(":memory:", check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    db.kur(con)
+    return con
+
+
+def test_sabotaj_34_otomatik_kadro_ve_mac_sonu_yayini_ve_izole_kalma():
+    """otomatik_spor_taramasi kadro ve maç sonucunu onay bekletmeden yayınlar ve haber sistemini etkilemez."""
+    from src import otomatik_onay, secim, uygulama_koprusu
+    from scripts import son_dakika
+
+    con = _tam_db()
+    otomatik_onay.bos_tur_sayacini_artir(con)
+    otomatik_onay.bos_tur_sayacini_artir(con)
+    assert otomatik_onay.bos_tur_sayaci_al(con) == 2
+
+    ayarlar_oto = json.loads(json.dumps(AYARLAR_MOCK))
+    ayarlar_oto["genel"] = {"spor_otomatik_yayin": True}
+
+    f_kadro = 550001
+    f_ms = 550002
+    baslangic_iso = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+    gecmis_iso = (datetime.now(timezone.utc) - timedelta(minutes=130)).isoformat()
+
+    sahte_maclar = [
+        {
+            "fixture": {"id": f_kadro, "status": {"short": "NS"}, "date": baslangic_iso},
+            "teams": {"home": {"name": "Galatasaray"}, "away": {"name": "Fenerbahçe"}},
+            "league": {"name": "Süper Lig"},
+        },
+        {
+            "fixture": {"id": f_ms, "status": {"short": "FT"}, "date": gecmis_iso},
+            "teams": {"home": {"name": "Beşiktaş"}, "away": {"name": "Trabzonspor"}},
+            "goals": {"home": 2, "away": 1},
+            "league": {"name": "Süper Lig"},
+        },
+    ]
+    con.execute(
+        "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?)",
+        (f"spor_mac_bitti_zamani_{f_ms}", (datetime.now(timezone.utc) - timedelta(minutes=18)).isoformat()),
+    )
+    con.commit()
+
+    kadro_veri = {
+        "kadro_hazir": True,
+        "ev_sahibi": "Galatasaray",
+        "deplasman": "Fenerbahçe",
+        "turnuva": "SÜPER LİG",
+        "skor_veya_saat": "20:00",
+        "mac_bilgisi": "RAMS Park",
+        "ev_kadro": ["Muslera"] + [f"GS{i}" for i in range(10)],
+        "deplasman_kadro": ["Livakovic"] + [f"FB{i}" for i in range(10)],
+    }
+    sahte_ft = [{
+        "fixture": {"id": f_ms, "status": {"short": "FT"}, "date": gecmis_iso},
+        "teams": {"home": {"name": "Beşiktaş"}, "away": {"name": "Trabzonspor"}},
+        "goals": {"home": 2, "away": 1},
+        "league": {"name": "Süper Lig"},
+        "events": [{"type": "Goal", "time": {"elapsed": 40}, "player": {"name": "Rafa Silva"}, "team": {"name": "Beşiktaş"}, "detail": "Normal Goal"}],
+    }]
+
+    yayin_cagrilari = []
+
+    def sahte_yayinla(c, a, haberler, mesaj_id, basan, kanallar=None):
+        yayin_cagrilari.append((haberler[0]["detay_sablonu"], basan, kanallar, mesaj_id))
+        c.execute("UPDATE haberler SET durum = 'yayinlandi' WHERE id = ?", (haberler[0]["id"],))
+        c.commit()
+
+    with patch.object(fetch_kadro, "api_football_istek", side_effect=[
+        {"response": sahte_maclar},
+        {"response": sahte_ft},
+        {"response": []},
+    ]), patch.object(fetch_kadro, "mac_kadrosunu_cek", return_value=kadro_veri), \
+         patch.object(upload_image, "hepsini_yukle", return_value=[
+             {"url": "https://cdn.ozborn.co/1.jpg"},
+             {"url": "https://cdn.ozborn.co/2.jpg"},
+             {"url": "https://cdn.ozborn.co/3.jpg"},
+         ]), \
+         patch.object(telegram_bot, "slaytlari_gonder"), \
+         patch.object(telegram_bot, "mesaj_gonder", side_effect=[9101, 9102]), \
+         patch.object(onay_isle, "yayinla", side_effect=sahte_yayinla), \
+         patch.object(secim, "_instagram_gecmisi", return_value=[]):
+        rapor = spor_yonetimi.otomatik_spor_taramasi(con, ayarlar_oto, telegrama_gonder=True)
+
+    assert len(rapor["kadro_hazirlanan"]) == 1
+    assert len(rapor["mac_sonu_hazirlanan"]) == 1
+    assert len(yayin_cagrilari) == 2
+
+    cagri_harita = {c[0]: c for c in yayin_cagrilari}
+    assert cagri_harita["spor_kadro"][2] == spor_yonetimi.SPOR_KADRO_KANALLARI
+    assert cagri_harita["spor_mac_sonu"][2] == spor_yonetimi.SPOR_MAC_SONU_KANALLARI
+
+    satirlar = con.execute(
+        "SELECT son_dakika, tur, durum, detay_metni, detay_sablonu FROM haberler ORDER BY id"
+    ).fetchall()
+    assert len(satirlar) == 2
+    for s in satirlar:
+        assert s["son_dakika"] == 0, f"Spor satırı son_dakika=1 olmamalıydı: {dict(s)}"
+        assert s["tur"] == "spor_otomatik"
+        assert s["durum"] == "yayinlandi"
+        assert s["detay_metni"], "detay_metni seslendirme/flood için dolu olmalı"
+
+    assert son_dakika.bugunku_sayi(con) == 0, "Günlük son dakika sayısı spor yayınlarından etkilenmemeli"
+    assert son_dakika.bugunku_kategori_sayisi(con, "spor") == 0
+    assert con.execute("SELECT COUNT(*) FROM haberler WHERE son_dakika = 1 AND durum = 'onay_bekliyor'").fetchone()[0] == 0
+    assert otomatik_onay.bos_tur_sayaci_al(con) == 2, "oto_bos_tur_sayaci spor ile sıfırlanmamalı"
+    with patch.object(secim, "_instagram_gecmisi", return_value=[]):
+        assert secim.yayinlanmis_konular(con, ayarlar_oto) == [], "Spor yayınları K0 konu mükerrerini kirletmemeli"
+    kalan_anahtarlar = {a["anahtar"] for a in uygulama_koprusu._spor_alarmlari(con)}
+    assert kalan_anahtarlar == {f"plan:spor_macsonu:{f_kadro}"}, (
+        f"Sadece bitmemiş maçın maç sonu alarmı kalmalıydı, bulunan: {kalan_anahtarlar}"
+    )
+    con.close()
+    print("  ✓ Sabotaj 34: Maç önü kadro ve maç sonu otomatik yayını + tam haber izolasyonu doğrulandı")
+
+
+def test_sabotaj_35_gercek_onay_isle_yayinla_oto_bos_tur_sayacini_sifirlamaz():
+    """Gerçek onay_isle.yayinla akışı spor_kadro'da IG Carousel atar, sayaçları/günlüğü etkilemez."""
+    from src import db_senkron, facebook, instagram, otomatik_onay, ses, threads, tiktok, twitter, video, youtube
+
+    con = _tam_db()
+    otomatik_onay.bos_tur_sayacini_artir(con)
+    otomatik_onay.bos_tur_sayacini_artir(con)
+    con.execute(
+        """INSERT INTO haberler (
+            kaynak, kategori, baslik_orj, link, ig_baslik, slayt_ozet, ig_caption,
+            detay_metni, detay_sablonu, gorsel_url, story_url, detay_url,
+            son_dakika, tur, durum, telegram_message_id, gonderim_zamani
+        ) VALUES (
+            'Daily Brief Spor', 'spor', 'GS - FB İlk 11', 'https://dailybrief.co/kadro/8801',
+            'GS - FB İlk 11', 'Derbi kadroları açıklandı.', 'IG açıklaması',
+            'Galatasaray İlk 11: Muslera, Kaan\nFenerbahçe İlk 11: Livakovic, Osayi',
+            'spor_kadro', 'https://cdn.ozborn.co/k1.jpg', 'https://cdn.ozborn.co/k1.jpg',
+            ?, 0, 'spor_otomatik', 'onay_bekliyor', 8801, datetime('now')
+        )""",
+        (json.dumps(["https://cdn.ozborn.co/k2.jpg"]),),
+    )
+    con.commit()
+    haberler = [dict(con.execute("SELECT * FROM haberler WHERE telegram_message_id = 8801").fetchone())]
+
+    halkalar = caption.twitter_zincir_metinleri(haberler, AYARLAR_MOCK, son_dakika=False, urller=["u1", "u2"])
+    assert len(halkalar) == 2
+    assert halkalar[0].startswith("📋 İLK 11 | ")
+    assert halkalar[1].startswith("📋 İlk 11'ler:")
+
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        stack.enter_context(patch.object(onay_isle, "_urlleri_dogrula_ve_onar", side_effect=lambda c, a, h, u: u))
+        stack.enter_context(patch.object(instagram, "gorselleri_4_5_yap", side_effect=lambda u, a: u))
+        m_car = stack.enter_context(patch.object(instagram, "carousel_yayinla", return_value="ig_car_1"))
+        m_reel = stack.enter_context(patch.object(instagram, "reels_yayinla", return_value="ig_reel_1"))
+        stack.enter_context(patch.object(instagram, "story_yayinla", return_value="ig_st_1"))
+        stack.enter_context(patch.object(instagram, "post_baglantisi", return_value="https://ig.com/p/1"))
+        m_fb_alb = stack.enter_context(patch.object(facebook, "albüm_yayinla", return_value="fb_alb_1"))
+        stack.enter_context(patch.object(facebook, "story_yayinla", return_value="fb_st_1"))
+        m_fb_reel = stack.enter_context(patch.object(facebook, "reels_yayinla", return_value="fb_reel_1"))
+        stack.enter_context(patch.object(facebook, "post_baglantisi", return_value="https://fb.com/1"))
+        stack.enter_context(patch.object(facebook, "reels_baglantisi", return_value="https://fb.com/reel/1"))
+        stack.enter_context(patch.object(threads, "kullanilabilir_mi", return_value=True))
+        stack.enter_context(patch.object(threads, "zincir_yayinla", return_value=("th_1", 2)))
+        stack.enter_context(patch.object(threads, "post_baglantisi", return_value="https://threads.net/1"))
+        stack.enter_context(patch.object(twitter, "kullanilabilir_mi", return_value=True))
+        m_tw = stack.enter_context(patch.object(twitter, "zincir_yayinla", return_value=("tw_1", 2)))
+        stack.enter_context(patch.object(twitter, "post_baglantisi", return_value="https://x.com/1"))
+        m_tt_car = stack.enter_context(patch.object(tiktok, "foto_carousel_yukle", return_value={"durum": "basarili", "publish_id": "tt_pub_1"}))
+        m_yt = stack.enter_context(patch.object(youtube, "shorts_yukle"))
+        m_vid = stack.enter_context(patch.object(video, "reels_dikey_gorselleri_uret"))
+        m_ses = stack.enter_context(patch.object(ses, "anlatimli_video_uret"))
+        stack.enter_context(patch.object(db_senkron, "hemen_kaydet"))
+        stack.enter_context(patch.object(telegram_bot, "durum_guncelle"))
+        stack.enter_context(patch.object(telegram_bot, "sonucu_yaz"))
+        stack.enter_context(patch.object(telegram_bot, "mesaj_gonder"))
+        onay_isle.yayinla(
+            con,
+            AYARLAR_MOCK,
+            haberler,
+            8801,
+            "otomatik (spor kadro)",
+            kanallar=spor_yonetimi.SPOR_KADRO_KANALLARI,
+        )
+
+    assert m_car.call_count == 1, "spor_kadro Instagram Carousel'e gitmeli"
+    assert m_fb_alb.call_count == 1, "spor_kadro Facebook albüme gitmeli"
+    assert m_tt_car.call_count == 1, "spor_kadro TikTok Carousel'e gitmeli"
+    assert m_reel.call_count == 0, "spor_kadro Reels'e gitmemeli"
+    assert m_fb_reel.call_count == 0, "spor_kadro FB Reels'e gitmemeli"
+    assert m_yt.call_count == 0, "spor_kadro YouTube'a gitmemeli"
+    assert m_vid.call_count == 0, "spor_kadro gereksiz video render etmemeli"
+    assert m_ses.call_count == 0, "spor_kadro ElevenLabs seslendirmesi çağırmamalı"
+    assert m_tw.call_count == 1, "spor_kadro X'te 2 tweetlik zincir olarak paylaşılmalı"
+    assert otomatik_onay.bos_tur_sayaci_al(con) == 2, "Gerçek yayinla() oto_bos_tur_sayaci'ni sıfırlamamalı"
+    assert con.execute("SELECT COUNT(*) FROM red_gunlugu").fetchone()[0] == 0, "Spor otomatik yayını red_gunlugu'na düşmemeli"
+    con.close()
+    print("  ✓ Sabotaj 35: Gerçek onay_isle.yayinla kanal dağılımı ve sayaç izolasyonu doğrulandı")
+
+
+def test_sabotaj_36_ft_bekleme_alarm_guncellemesi_ve_uygulama_koprusu_temizligi():
+    """FT tespitinde alarm 15 dk sonraya kurulur; yayın sonrası hem DB hem KV köprüsü temizlenir."""
+    from src import uygulama_koprusu
+
+    con = _tam_db()
+    f_id = 660001
+    simdi = datetime.now(timezone.utc)
+    sahte_maclar = [{
+        "fixture": {"id": f_id, "status": {"short": "FT"}, "date": (simdi - timedelta(minutes=110)).isoformat()},
+        "teams": {"home": {"name": "Galatasaray"}, "away": {"name": "Beşiktaş"}},
+        "goals": {"home": 3, "away": 0},
+        "league": {"name": "Süper Lig"},
+    }]
+
+    with patch.object(fetch_kadro, "api_football_istek", return_value={"response": sahte_maclar}), \
+         patch.object(telegram_bot, "mesaj_gonder"):
+        rapor = spor_yonetimi.otomatik_spor_taramasi(con, AYARLAR_MOCK, telegrama_gonder=False)
+
+    assert len(rapor["beklemede"]) == 1
+    alarm = con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (f"spor_alarm_macsonu_{f_id}",)).fetchone()
+    assert alarm is not None
+    alarm_dt = datetime.fromisoformat(alarm["deger"])
+    assert 13 * 60 <= (alarm_dt - simdi).total_seconds() <= 16 * 60, "Alarm FT+15 dk sonraya ayarlanmalı"
+
+    spor_yonetimi.gunun_maclari_icin_alarmlari_kur(con, maclar=sahte_maclar)
+    alarm_sonra = datetime.fromisoformat(
+        con.execute("SELECT deger FROM ayarlar WHERE anahtar = ?", (f"spor_alarm_macsonu_{f_id}",)).fetchone()["deger"]
+    )
+    assert abs((alarm_sonra - alarm_dt).total_seconds()) < 5
+
+    con.execute("INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?)", (f"spor_mac_sonu_{f_id}", simdi.isoformat()))
+    con.commit()
+    assert not any(a["anahtar"] == f"plan:spor_macsonu:{f_id}" for a in uygulama_koprusu._spor_alarmlari(con))
+    spor_yonetimi.gunun_maclari_icin_alarmlari_kur(con, maclar=sahte_maclar)
+    assert con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_alarm_macsonu_{f_id}",)).fetchone() is None
+    con.close()
+    print("  ✓ Sabotaj 36: FT+15 dk çalar saat zamanlaması ve KV alarm temizliği doğrulandı")
+
+
+def test_sabotaj_37_oto_spor_hata_durumunda_haber_havuzuna_sizmaz():
+    """Otomatik spor yayını çökerse satır iptal edilir, spor damgası vurulmaz ve haber havuzuna düşmez."""
+    con = _tam_db()
+    f_id = 770001
+    kadro_data = {
+        "kadro_hazir": True,
+        "ev_sahibi": "Trabzonspor",
+        "deplasman": "Fenerbahçe",
+        "turnuva": "SÜPER LİG",
+        "skor_veya_saat": "19:00",
+        "mac_bilgisi": "Papara Park",
+        "ev_kadro": ["Uğurcan"] + [f"T{i}" for i in range(10)],
+        "deplasman_kadro": ["Livakovic"] + [f"F{i}" for i in range(10)],
+    }
+
+    with patch.object(fetch_kadro, "mac_kadrosunu_cek", return_value=kadro_data), \
+         patch.object(upload_image, "hepsini_yukle", return_value=[
+             {"url": "https://cdn.ozborn.co/1.jpg"},
+             {"url": "https://cdn.ozborn.co/2.jpg"},
+         ]), \
+         patch.object(telegram_bot, "slaytlari_gonder"), \
+         patch.object(telegram_bot, "mesaj_gonder", side_effect=[9901, 9902]), \
+         patch.object(onay_isle, "yayinla", side_effect=RuntimeError("Geçici Meta ağ hatası")):
+        sonuc = spor_yonetimi.kadro_haberi_hazirla_ve_sun(
+            f_id, con, AYARLAR_MOCK, telegrama_gonder=True, otomatik_yayin=True
+        )
+
+    assert sonuc is None
+    assert con.execute("SELECT 1 FROM ayarlar WHERE anahtar = ?", (f"spor_kadro_{f_id}",)).fetchone() is None
+    satir = con.execute("SELECT durum, son_dakika, tur FROM haberler ORDER BY id DESC LIMIT 1").fetchone()
+    assert satir["durum"] == "iptal"
+    assert satir["son_dakika"] == 0
+    assert satir["tur"] == "spor_otomatik"
+    con.close()
+    print("  ✓ Sabotaj 37: Spor otomatik yayın hatasında havuz izolasyonu ve güvenli iptal doğrulandı")
+
+
 # =============================================================================
 # ANA KOŞUCU (RUNNER)
 # =============================================================================
@@ -826,6 +1100,10 @@ def main() -> int:
         test_sabotaj_31_api_football_askiya_alma_telegram_uyari_ve_cooldown,
         test_sabotaj_32_api_football_duzelme_bildirimi,
         test_sabotaj_33_spor_komutu_api_hata_raporlar,
+        test_sabotaj_34_otomatik_kadro_ve_mac_sonu_yayini_ve_izole_kalma,
+        test_sabotaj_35_gercek_onay_isle_yayinla_oto_bos_tur_sayacini_sifirlamaz,
+        test_sabotaj_36_ft_bekleme_alarm_guncellemesi_ve_uygulama_koprusu_temizligi,
+        test_sabotaj_37_oto_spor_hata_durumunda_haber_havuzuna_sizmaz,
     ]
 
     basarili = 0

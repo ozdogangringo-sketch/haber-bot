@@ -42,6 +42,8 @@ DEGISTIRILEBILIR: dict[str, tuple[str, list]] = {
         "🌙 Gece otomatik yayın", [True, False]),
     "genel.otomatik_yayin_aktif": (
         "🤖 7/24 Otomatik Yayın", [True, False]),
+    "genel.spor_otomatik_yayin": (
+        "⚽ Spor kadro/sonuç oto", [True, False]),
     "genel.son_dakika_puan_esigi": (
         "⚡ Son dakika eşiği (gündüz)", [7, 8, 9]),
     "genel.gece_puan_esigi": (

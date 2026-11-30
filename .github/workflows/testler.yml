@@ -45,6 +45,7 @@ jobs:
         run: |
           python tests/test_7_sozlesme.py
           python tests/test_oto_yayin_7_24.py
+          python tests/test_spor_sabotaj.py
 
       # "🎙️ Sesli Yayınla" (2026-09-26, postedm'den): okunuş sabotaj tablosu, ne okunur,
       # ses seçimi, karıştırma, zamanlama; Worker'ı gerçekten çağıran menü/komut testleri

@@ -261,6 +261,10 @@ genel:
   #   - 3 haber turu boyunca yayın olmazsa en iyi 7 puanlı haber 30 dk süreyle (6 ve altı oto çıkmaz)
   otomatik_yayin_aktif: true
 
+  # 4 Büyükler maç önü İlk 11 kadro Carousel'i ve maç sonu sesli Reels + özet bülteni otomatik yayınlansın mı?
+  # Haber otomasyonundan tamamen izole çalışır (sayaçları ve kotaları etkilemez).
+  spor_otomatik_yayin: true
+
   # İkinci kaynak teyidi hangi ağırlıktan itibaren GEREKMESİN.
   # TRT Haber ve BBC Türkçe 10, Anadolu Ajansı 9 — kurumsal yayıncı,
   # kendi teyit süreçleri var. Ölçüldü: aynı olayı iki kaynağın aynı
