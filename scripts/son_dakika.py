@@ -510,7 +510,16 @@ def onerileri_gonder(con, ayarlar: dict, kuru: bool = False,
     # Üçü de aynı sıralamayı değiştirdiği için tek fonksiyonda toplandı;
     # ayrı ayrı yamamak bu projenin en sık hatası olan "aynı kural iki
     # yerde yaşıyor" desenini üretirdi.
-    ham = secim.oneri_adaylari(havuz, ayarlar, azami)
+    ham = secim.oneri_adaylari(
+        havuz,
+        ayarlar,
+        azami,
+        gecmis_konular=(
+            None
+            if elle_tetiklendi
+            else secim.yayinlanmis_konular(con, ayarlar, dahil_onerilen=True)
+        ),
+    )
 
     # Mutabakat sayısı Telegram mesajında rozet olarak gösteriliyor
     # ("🔥 6 kaynak"). `oneri_adaylari` bunu içeride zaten hesaplıyor
@@ -611,7 +620,9 @@ def onerileri_gonder(con, ayarlar: dict, kuru: bool = False,
     if durum_id:
         telegram_bot.durum_guncelle(durum_id, "Taze Haber Taraması", 3, 4, "Editoryal filtreler ve paylaşım potansiyeli hesaplanıyor…")
 
-    baglam = aday.Baglam.kur(aday.ONERI, ayarlar, con)
+    baglam = aday.Baglam.kur(
+        aday.ONERI, ayarlar, con, dahil_onerilen=not elle_tetiklendi
+    )
     uygunlar = aday.sec(puanli_ham, baglam)
 
     adaylar = [{"id": h["id"], "puan": h["onem_puani"],
@@ -746,7 +757,10 @@ def populer_onerileri_gonder(con, ayarlar: dict, kuru: bool = False) -> int:
                    for h in aday_havuzu}
 
     gecerliler = []
-    gorulen_kelimeler = []
+    gorulen_imzalar = []
+    gorulen_ozetler = []
+    gorulen_ikililer = []
+    gecmis_oneri = secim.yayinlanmis_konular(con, ayarlar, dahil_onerilen=True)
     for h in aday_havuzu:
         p = puanlar.get(h["id"], 0)
         # Kullanıcının talebi: 4'ten büyük olsa bile olur (puan >= 4)
@@ -754,10 +768,24 @@ def populer_onerileri_gonder(con, ayarlar: dict, kuru: bool = False) -> int:
             continue
 
         baslik = h["baslik_orj"] or ""
-        kelimeler = set(re.findall(r"\w{4,}", baslik.lower()))
-        if any(len(kelimeler & diger) >= 3 for diger in gorulen_kelimeler):
+        imza = secim.konu_imzasi(baslik)
+        oz_imza = secim.ozet_konu_imzasi(h)
+        ikili = secim.ikili_ifadeler(baslik)
+        if any(
+            secim.olay_tekrari_mi(
+                imza, gi, 2, 3, oz1=oz_imza, oz2=go, ikili1=ikili, ikili2=gik
+            )
+            for gi, go, gik in zip(gorulen_imzalar, gorulen_ozetler, gorulen_ikililer)
+        ):
             continue
-        gorulen_kelimeler.append(kelimeler)
+        if any(
+            secim.olay_tekrari_mi(imza, ok, 1, 3, tek_ozel_ve_kelime=True)
+            for ok in gecmis_oneri
+        ):
+            continue
+        gorulen_imzalar.append(imza)
+        gorulen_ozetler.append(oz_imza)
+        gorulen_ikililer.append(ikili)
 
         gecerliler.append({
             "id": h["id"],

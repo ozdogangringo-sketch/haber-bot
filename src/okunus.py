@@ -332,7 +332,7 @@ _ACILIM = {
     "BDDK": "Bankacılık Düzenleme ve Denetleme Kurumu",
     "ECB": "Avrupa Merkez Bankası",
     "OVP": "Orta Vadeli Program",
-    "KKM": "Kur Korumalı Mevduat",
+    "KKM": "Kur Korumalı Mevduat", "KMH": "Kredili Mevduat Hesabı",
     "GSYİH": "Gayri Safi Yurt İçi Hasıla", "GSYH": "Gayri Safi Yurt İçi Hasıla",
     "BOE": "İngiltere Merkez Bankası",
     "BOJ": "Japonya Merkez Bankası",
@@ -350,6 +350,11 @@ _ACILIM = {
     # Vergiler, Sanayi & Kamu İktisadi Teşebbüsleri
     "ÖTV": "Özel Tüketim Vergisi", "OTV": "Özel Tüketim Vergisi",
     "MTV": "Motorlu Taşıtlar Vergisi",
+    "YDO": "Yeniden Değerleme Oranı",
+    "EİDS": "Elektronik İlan Doğrulama Sistemi",
+    "GSS": "Genel Sağlık Sigortası",
+    "MÖ": "Milattan Önce",
+    "TSİ": "Türkiye saatiyle",
     "KİT": "Kamu İktisadi Teşebbüsü", "KIT": "Kamu İktisadi Teşebbüsü",
     "AŞ": "Anonim Şirketi", "AS": "Anonim Şirketi",
     # Odalar, Birlikler, Ofisler & Kamu Şirketleri
@@ -471,6 +476,7 @@ _BIRIMLER = [  # uzun olan önce: m² "m"den, km "m"den önce
     ("dk", "dakika"), ("sn", "saniye"),
     ("TL", "lira"), ("₺", "lira"), ("USD", "dolar"), ("$", "dolar"), ("EUR", "avro"), ("€", "avro"),
     ("GBP", "sterlin"), ("£", "sterlin"),
+    ("kWsa", "kilovatsaat"), ("kWh", "kilovatsaat"),
     ("kW", "kilovat"), ("MW", "megavat"), ("GW", "gigavat"), ("W", "vat"),
     ("GHz", "gigahertz"), ("MHz", "megahertz"), ("kHz", "kilohertz"), ("Hz", "hertz"),
     ("TB", "terabayt"), ("GB", "gigabayt"), ("MB", "megabayt"), ("KB", "kilobayt"),
@@ -892,6 +898,17 @@ def _model_ve_surum_sayilari(metin: str) -> str:
     metin = re.sub(rf"\bTB([23]){_EK}(?![{_HARF}\d])",
                    lambda m: f"TB {sayi_yazi(int(m[1]))}" + (_ek_uyumu(sayi_yazi(int(m[1])), m[2]) if m[2] else ""),
                    metin)
+    # Konsol & bellek sürümleri (PS4, PS5, PS6, DDR4, DDR5) ve bitişik 100FPS -> 100 FPS
+    metin = re.sub(rf"(?<![{_HARF}\d])PS([3-6]){_EK}(?![{_HARF}\d])",
+                   lambda m: (lambda s: f"pi-es {s}" + (f"'{_ek_uyumu(s, m[2])}" if m[2] else ""))(sayi_yazi(int(m[1]))),
+                   metin)
+    metin = re.sub(rf"(?<![{_HARF}\d])DDR([3-5]){_EK}(?![{_HARF}\d])",
+                   lambda m: (lambda s: f"di-di-ar {s}" + (f"'{_ek_uyumu(s, m[2])}" if m[2] else ""))(sayi_yazi(int(m[1]))),
+                   metin)
+    metin = re.sub(r"(\d+)\s*(FPS|fps)\b", r"\1 FPS", metin)
+    metin = re.sub(rf"(?<![{_HARF}\d])TV([2-9]){_EK}(?![{_HARF}\d])",
+                   lambda m: (lambda s: f"ti-vi {s}" + (f"'{_ek_uyumu(s, m[2])}" if m[2] else ""))(sayi_yazi(int(m[1]))),
+                   metin)
     # 2 veya daha fazla harfli kelimeden sonra tire ve sayı
     desen_tireli = rf"(?<![{_HARF}\d])([A-Za-zÇĞİÖŞÜçğıöşü]{{2,}})[ \t]*-[ \t]*(\d+){_EK}(?![{_HARF}\d])"
     def cevir_tireli(m: "re.Match[str]") -> str:
@@ -942,7 +959,16 @@ _C_SUITE_MAP = {
 }
 
 _INGILIZCE_TABLO: List[Tuple[str, str]] = [
-    # Markalar ve yapay zeka modelleri
+    # Markalar, oyunlar ve yapay zeka modelleri
+    (rf"(?i)(?<![{_HARF}])Grand\s+Theft\s+Auto(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "grent teft oto"),
+    (rf"(?i)(?<![{_HARF}])GTA(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "geta"),
+    (rf"(?i)(?<![{_HARF}])Rockstar\s+Games(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "rakstar geyms"),
+    (rf"(?i)(?<![{_HARF}])Rockstar(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "rakstar"),
+    (rf"(?i)(?<![{_HARF}])Epic\s+Games(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "epik geyms"),
+    (rf"(?i)(?<![{_HARF}])Steam\s+Deck(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "stim dek"),
+    (rf"(?i)(?<![{_HARF}])Steam(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "stim"),
+    (rf"(?i)(?<![{_HARF}])PUBG(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "pab-ci"),
+    (rf"(?i)(?<![{_HARF}])Exxen(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "eksen"),
     (rf"(?i)(?<![{_HARF}])ChatGPT(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "çet ci-pi-ti"),
     (rf"(?i)(?<![{_HARF}])OpenAI(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "open ey-ay"),
     (rf"(?i)(?<![{_HARF}])DeepSeek(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "dip siik"),
@@ -953,8 +979,16 @@ _INGILIZCE_TABLO: List[Tuple[str, str]] = [
     (rf"(?i)(?<![{_HARF}])Daily\s+Brief(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "Deyli Brif"),
     (r"(?i)\bUI\s*/\s*UX\b", "yu-ay, yu-eks"),
     # Spor ve Uluslararası Organizasyonlar
+    (rf"(?i)(?<![{_HARF}])MotoGP(?:['’]([{_KUCUK}]+)|(de|da|ye|ya|nin|den|dan))?(?![{_HARF}])", "moto ci-pi"),
     (rf"(?i)(?<![{_HARF}])Grand\s+Prix(?:['’]([{_KUCUK}]+)|(si|sine|sinde|sinden|sinin|ye|den))?(?![{_HARF}])", "gran pri"),
+    (rf"(?<![{_HARF}])GP(?:['’]([{_KUCUK}]+)|(si|sine|sinde|sinden|sinin|ye|den))?(?![{_HARF}])", "gran pri"),
     (r"(?i)\bF1\b", "ef-bir"),
+    (rf"(?i)(?<![{_HARF}])NBA(?:['’]([{_KUCUK}]+)|(de|da|ye|ya|den|dan|in|nin))?(?![{_HARF}])", "en-bi-ey"),
+    (rf"(?i)(?<![{_HARF}])NFL(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "en-ef-el"),
+    (rf"(?i)(?<![{_HARF}])NHL(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "en-eyç-el"),
+    (rf"(?i)(?<![{_HARF}])UFC(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "yu-ef-si"),
+    (rf"(?i)(?<![{_HARF}])WRC(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "dablyu-ar-si"),
+    (rf"(?i)(?<![{_HARF}])MVP(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "em-vi-pi"),
     (rf"(?i)(?<![{_HARF}])FIFA(?:['’]([{_KUCUK}]+)|(dan|den|ya|ye|da|de|nın|nin))?(?![{_HARF}])", "fifa"),
     (rf"(?i)(?<![{_HARF}])UEFA(?:['’]([{_KUCUK}]+)|(dan|den|ya|ye|da|de|nın|nin))?(?![{_HARF}])", "uefa"),
     (rf"(?i)(?<![{_HARF}])play-?off(?:['’]([{_KUCUK}]+)|(lar|ler|a|e|ta|te))?(?![{_HARF}])", "pley-of"),
@@ -968,6 +1002,11 @@ _INGILIZCE_TABLO: List[Tuple[str, str]] = [
      rf"(?:['’]([{_KUCUK}]+)|(su|sü|ya|ye|nun|nün|da|de|dan|den|lar|ler|luk|lük|yu|yü|"
      rf"suna|süne|sunda|sünde|sundan|sünden|larının|lerinin))?(?![{_HARF}])", "c_suite"),
     # Tüketici elektroniği, mobil ve donanım
+    (rf"(?i)(?<![{_HARF}])macOS(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "mek-o-es"),
+    (rf"(?i)(?<![{_HARF}])watchOS(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "voç-o-es"),
+    (rf"(?i)(?<![{_HARF}])iPadOS(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ayped-o-es"),
+    (rf"(?<![{_HARF}])iOS(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ay-o-es"),
+    (rf"(?i)(?<![{_HARF}])Windows(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "vindovs"),
     (rf"(?i)(?<![{_HARF}])Apple\s+Watch(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "epıl voç"),
     (rf"(?i)(?<![{_HARF}])App\s+Store(?:['’]([{_KUCUK}]+)|(da|de|dan|den|a|e))?(?![{_HARF}])", "ep stor"),
     (rf"(?i)(?<![{_HARF}])Google\s+Play(?:['’]([{_KUCUK}]+)|(de|da|den|dan|e|a))?(?![{_HARF}])", "gugıl pley"),
@@ -983,6 +1022,15 @@ _INGILIZCE_TABLO: List[Tuple[str, str]] = [
     # Teknoloji & Kısaltmalar
     (rf"(?i)(?<![{_HARF}])GenAI(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "cen ey-ay"),
     (rf"(?<![{_HARF}])(?:AI|Ai|Aİ|A\.I\.|A\.İ\.)(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ey-ay"),
+    (rf"(?<![{_HARF}])RTX(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ar-ti-iks"),
+    (rf"(?<![{_HARF}])FPS(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ef-pi-es"),
+    (rf"(?<![{_HARF}])ETF(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "i-ti-ef"),
+    (rf"(?<![{_HARF}])RSA(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ar-es-ey"),
+    (rf"(?<![{_HARF}])HDMI(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "eyç-di-em-ay"),
+    (rf"(?<![{_HARF}])NFC(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "en-ef-si"),
+    (rf"(?<![{_HARF}])QR(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ku-ar"),
+    (rf"(?<![{_HARF}])TV(?:['’]([{_KUCUK}]+))?(?![{_HARF}\d])", "ti-vi"),
+    (rf"(?<![{_HARF}\d])X(?:['’]([{_KUCUK}]+))?(?![{_HARF}\d])", "iks"),
     (rf"(?<![{_HARF}])GPU(?:['’]([{_KUCUK}]+)|(lar|ler|yu|yi|da|de))?(?![{_HARF}])", "ci-pi-yu"),
     (rf"(?<![{_HARF}])CPU(?:['’]([{_KUCUK}]+)|(lar|ler|yu|yi|da|de))?(?![{_HARF}])", "si-pi-yu"),
     (rf"(?<![{_HARF}])LLM(?:['’]([{_KUCUK}]+)|(ler|lar|i|e|de|den))?(?![{_HARF}])", "el-el-em"),

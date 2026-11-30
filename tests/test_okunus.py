@@ -235,6 +235,19 @@ INGILIZCE_TABLO = [
     ("TSMC çip üretim kapasitesini artırıyor", "ti-es-em-si çip üretim kapasitesini artırıyor"),
     ("Xiaomi yeni telefonunu duyurdu", "Şaomi yeni telefonunu duyurdu"),
     ("Huawei yeni işletim sistemini tanıttı", "Huavey yeni işletim sistemini tanıttı"),
+    # Oyun, konsol, ekran kartı, yayın ve spor kısaltmaları
+    ("GTA 6 için büyük güncelleme yayınlandı", "geta altı için büyük güncelleme yayınlandı"),
+    ("GTA VI 44 milyon oyuncuya ulaştı", "geta altı kırk dört milyon oyuncuya ulaştı"),
+    ("GTA 6'ya 1.003 güncellemesi geldi", "geta altıya bin üç güncellemesi geldi"),
+    ("RTX 5060 ve AMD FSR 4 karşılaştırması", "ar-ti-iks beş bin altmış ve ey-em-di FSR dört karşılaştırması"),
+    ("Jailbreak'li PS5 Pro'da 100FPS hız rekoru", "Jailbreak'li pi-es beş Pro'da yüz ef-pi-es hız rekoru"),
+    ("Formula 1 Katar GP'sinde pole pozisyonu", "Formula bir Katar gran pri'sinde pole pozisyonu"),
+    ("Yarış TSİ 19.00'da başlayacak", "Yarış Türkiye saatiyle on dokuzda başlayacak"),
+    ("NBA'de Spurs galip, MVP belli oldu", "en-bi-ey'de Spurs galip, em-vi-pi belli oldu"),
+    ("iOS 19 ve macOS Windows'a rakip oldu", "ay-o-es on dokuz ve mek-o-es vindovs'a rakip oldu"),
+    ("Steam Deck ve PUBG için EXXEN yayını", "stim dek ve pab-ci için eksen yayını"),
+    ("Halk TV ve TV8 yayını X'te gündem", "Halk ti-vi ve ti-vi sekiz yayını iks'te gündem"),
+    ("CATL 100 kWsa batarya ve MÖ 3000 DDR4", "CATL yüz kilovatsaat batarya ve Milattan Önce üç bin di-di-ar dört"),
 ]
 
 BIRIMLER_TABLO = [

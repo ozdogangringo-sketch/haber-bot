@@ -6718,6 +6718,77 @@ def test_coklu_kaynak_celiski_ve_tarih_sozlesmesi() -> None:
             f"k4=({k4_ok}, {k4_not!r})")
 
 
+def test_oneri_ve_bulten_mukerrer_engeli_sozlesmesi() -> None:
+    """
+    Aynı olayın tek öneri turunda veya ardışık saatlik turlarda
+    tekrar önerilmemesini ve hikaye-odaklı piyasa bülteninin kilitlenmesini doğrular.
+    """
+    from src import aday, secim
+
+    ayarlar = yaml.safe_load((KOK / "config.yaml").read_text(encoding="utf-8"))
+    con = gecici_db()
+    for kolon, tanim in (
+        ("ozet_orj", "TEXT"),
+        ("paylasim_puani", "INTEGER"),
+        ("atlanma_zamani", "TEXT"),
+    ):
+        mevcut = {r[1] for r in con.execute("PRAGMA table_info(haberler)")}
+        if kolon not in mevcut:
+            con.execute(f"ALTER TABLE haberler ADD COLUMN {kolon} {tanim}")
+
+    simdi_iso = datetime.now(timezone.utc).isoformat()
+    con.execute(
+        "INSERT INTO haberler (id, kaynak, kategori, agirlik, baslik_orj, ozet_orj, "
+        "onem_puani, durum, oneri_gonderildi, yayin_tarihi) VALUES "
+        "(1, 'AA Dünya', 'dunya', 10, ?, '', 8, 'yeni', 1, ?)",
+        ("İsrail, Uluslararası İstikrar Gücü'nün Gazze'ye girmesine izin verdi", simdi_iso),
+    )
+    con.commit()
+
+    def _row(hid, baslik, kat="teknoloji", kaynak="Donanım Haber", onem=7, ozet=""):
+        return {
+            "id": hid, "kaynak": kaynak, "kategori": kat, "agirlik": 8,
+            "baslik_orj": baslik, "ozet_orj": ozet, "ig_baslik": None,
+            "onem_puani": onem, "paylasim_puani": 5, "durum": "yeni",
+            "yayin_tarihi": simdi_iso, "makale_metni": "", "atlanma_zamani": None,
+            "daha_once_yayinlandi": 0,
+        }
+
+    havuz = [
+        _row(10, "İsrail, ABD baskısı sonucunda Uluslararası İstikrar Gücü'nün Gazze'ye girmesine izin verme kararı aldı", "dunya", "TRT Dünya", 8),
+        _row(11, "GTA 6 için büyük güncelleme yayınlandı", "teknoloji", "Donanım Haber", 6),
+        _row(12, "GTA 6'ya 1.003 güncellemesi geldi", "teknoloji", "ShiftDelete", 6),
+        _row(13, "14 il için sarı kod! Sağanak, fırtına ve kar alarmı", "turkiye", "Habertürk Gündem", 7),
+        _row(14, "14 il için kar ve fırtına uyarısı", "turkiye", "TRT Haber", 7),
+        _row(15, "Asgari ücret zammında 5 farklı senaryo: 8,3 milyon çalışan etkilenecek", "ekonomi", "Ekonomim", 8),
+        _row(16, "2027 asgari ücret sürecinde kritik hafta: Gözler TÜRK-İŞ'in kararında", "ekonomi", "Ekonomim", 7),
+        _row(17, "Halk TV soruşturması: Gözaltına alınan spikerler dahil 9 kişi adliyede", "turkiye", "Independent Türkçe", 7,
+             "İş insanı Cafer Mahiroğlu hakkında rüşvet ve ihaleye fesat karıştırma suçlarından yürütülen soruşturma kapsamında"),
+        _row(18, "Cafer Mahiroğlu soruşturmasında 9 şüpheli adliyeye sevk edildi", "turkiye", "TRT Haber", 7,
+             "İş insanı Cafer Mahiroğlu hakkında rüşvet ve ihaleye fesat karıştırma suçlarından yürütülen soruşturmada şüpheliler adliyede"),
+    ]
+
+    baglam_oneri = aday.Baglam.kur(aday.ONERI, ayarlar, con, dahil_onerilen=True)
+    baglam_oneri.gece = False
+    baglam_oneri.kategori_azami = None
+    secilen = aday.sec(havuz, baglam_oneri)
+    secilen_idler = {h["id"] for h in secilen}
+
+    denetle(10 not in secilen_idler, "önceki turda önerilen olay yeni kaynaktan tekrar önerilmiyor", str(secilen_idler))
+    denetle(not ({11, 12} <= secilen_idler), "kısa büyük harfli kısaltma (GTA) tek turda mükerreri eliyor", str(secilen_idler))
+    denetle(not ({13, 14} <= secilen_idler), "sayı ve 3 harfli olay kelimeleri (14 il kar) eleniyor", str(secilen_idler))
+    denetle(not ({15, 16} <= secilen_idler), "ortak konu ikilisi (asgari ücret) mükerreri eliyor", str(secilen_idler))
+    denetle(not ({17, 18} <= secilen_idler), "özet varlık eşleşmesi (Cafer Mahiroğlu / Halk TV) mükerreri eliyor", str(secilen_idler))
+
+    tur_gecmis = secim.yayinlanmis_konular(con, ayarlar, dahil_onerilen=False)
+    denetle(len(tur_gecmis) == 0, "yayinlanmis_konular varsayılan olarak sadece önerilmişleri turdan elemiyor", f"len={len(tur_gecmis)}")
+
+    piyasa_kaynak = (KOK / "scripts" / "piyasa_otomatik.py").read_text(encoding="utf-8")
+    denetle("story_yayinlandi" in piyasa_kaynak and "basarili_ig" in piyasa_kaynak,
+            "piyasa_otomatik yalnızca Story kipinde de anahtar_bulten kilidini yazıyor")
+    con.close()
+
+
 def main() -> int:
     # ⚠️ SÖZLEŞME TESTİ AĞA ÇIKMAZ. `secim.yayinlanmis_konular` artık
     # Instagram geçmişini de okuyor (mükerrer denetimi için); testte o
@@ -6824,6 +6895,7 @@ def main() -> int:
         test_deep_dive_iyilestirmeleri,
         test_spor_yonetimi_sozlesmesi,
         test_coklu_kaynak_celiski_ve_tarih_sozlesmesi,
+        test_oneri_ve_bulten_mukerrer_engeli_sozlesmesi,
     ):
         try:
             test()

@@ -103,9 +103,13 @@ class Baglam:
     gece: bool = False
     # Aynı çağrı içinde seçilenler — liste içi mükerrer denetimi için
     _secilenler: list = field(default_factory=list)
+    _secilen_ikililer: list = field(default_factory=list)
+    _secilen_ozetler: list = field(default_factory=list)
+    gecmis_ozetler: list = field(default_factory=list)
 
     @classmethod
-    def kur(cls, ad: str, ayarlar: dict, con) -> "Baglam":
+    def kur(cls, ad: str, ayarlar: dict, con,
+            dahil_onerilen: bool = False) -> "Baglam":
         if ad not in GECERLI_BAGLAMLAR:
             raise ValueError(f"bilinmeyen bağlam: {ad!r} "
                              f"(geçerli: {GECERLI_BAGLAMLAR})")
@@ -152,7 +156,12 @@ class Baglam:
             kategori_azami=(g.get("son_dakika_kategori_azami", 3)
                             if ad in (TEKIL, ONERI) else None),
             kategori_sayaci=_bugunku_kategoriler(con),
-            gecmis_konular=secim.yayinlanmis_konular(con, ayarlar),
+            gecmis_konular=secim.yayinlanmis_konular(
+                con, ayarlar, dahil_onerilen=dahil_onerilen),
+            gecmis_ozetler=(
+                secim.yayinlanmis_ozetler(con, ayarlar, dahil_onerilen=dahil_onerilen)
+                if ad in (ONERI, TEKIL) else []
+            ),
             gecmis_esik=s.get("gecmis_ortak_kelime_esigi",
                               s.get("konu_ortak_kelime_esigi", 2) + 1),
             liste_esigi=s.get("konu_ortak_kelime_esigi", 2),
@@ -378,13 +387,24 @@ def uygun_mu(haber, baglam: Baglam) -> tuple[bool, str]:
     # "ceza"/"cezası", "kulübe"/"kulüplere" düz kesişimde farklı
     # kelime sayılıyordu ve aynı PFDK kararının iki haberi tek tura
     # girdi (20 Ağu 2026).
-    for onceki_k, onceki_i in baglam._secilenler:
+    ikililer = secim.ikili_ifadeler(baslik) if baglam.ad in (ONERI, TEKIL) else set()
+    oz_imza = secim.ozet_konu_imzasi(h) if baglam.ad in (ONERI, TEKIL) else None
+    for idx, onceki_imza in enumerate(baglam._secilenler):
+        onceki_k, _ = onceki_imza
         ortak_k = secim.ortak_kelime(kelimeler, onceki_k)
-        ortak_i = secim.ortak_kelime(isimler, onceki_i)
-        if (len(ortak_k) >= baglam.liste_esigi and ortak_i) or len(ortak_k) >= baglam.gecmis_esik:
+        onceki_ikili = (baglam._secilen_ikililer[idx]
+                        if idx < len(baglam._secilen_ikililer) else None)
+        onceki_ozet = (baglam._secilen_ozetler[idx]
+                       if idx < len(baglam._secilen_ozetler) else None)
+        if len(ortak_k) >= baglam.gecmis_esik or secim.olay_tekrari_mi(
+            (kelimeler, isimler), onceki_imza,
+            ortak_esik=baglam.liste_esigi, gecmis_esik=baglam.gecmis_esik,
+            oz1=oz_imza, oz2=onceki_ozet,
+            ikili1=ikililer, ikili2=onceki_ikili,
+        ):
             return False, "bu seçimde aynı olay zaten var"
 
-    # 5) Son günlerde YAYINLANMIŞ veya ONAYDA OLAN bir olayın tekrarı mı?
+    # 5) Son günlerde YAYINLANMIŞ, ONAYDA OLAN veya (öneri akışında) ÖNERİLMİŞ bir olayın tekrarı mı?
     #
     # ⚠️ Muafiyet: 9+ puanlık çok büyük olaylar akşam özetine girebilsin diye
     # muafiyet uygulanır. Tekil postlar ve gece otomatik yayını ise
@@ -393,9 +413,23 @@ def uygun_mu(haber, baglam: Baglam) -> tuple[bool, str]:
         for onceki_k, onceki_i in baglam.gecmis_konular:
             ortak_k = secim.ortak_kelime(kelimeler, onceki_k)
             ortak_i = secim.ortak_kelime(isimler, onceki_i)
-            if (ortak_i and len(ortak_k) >= 1) or len(ortak_k) >= baglam.gecmis_esik:
+            if secim.olay_tekrari_mi(
+                (kelimeler, isimler), (onceki_k, onceki_i),
+                ortak_esik=1, gecmis_esik=baglam.gecmis_esik,
+                tek_ozel_ve_kelime=True,
+                ikili1=ikililer,
+                ikili2=None,
+            ):
                 cakisan = ", ".join(ortak_i or list(ortak_k)[:2])
                 return False, f"bu konu son günlerde yayınlandı ({cakisan})"
+        if oz_imza and baglam.gecmis_ozetler:
+            for onceki_oz in baglam.gecmis_ozetler:
+                if secim.olay_tekrari_mi(
+                    (kelimeler, isimler), onceki_oz,
+                    ortak_esik=999, gecmis_esik=999,
+                    oz1=oz_imza, oz2=onceki_oz,
+                ):
+                    return False, "bu konu son günlerde yayınlandı (özet eşleşmesi)"
 
     return True, "uygun"
 
@@ -420,6 +454,9 @@ def sec(haberler, baglam: Baglam, adet: int | None = None) -> list:
         secilen.append(haber)
         baslik = _baslik(haber)
         baglam._secilenler.append(secim.konu_imzasi(baslik))
+        if baglam.ad in (ONERI, TEKIL):
+            baglam._secilen_ikililer.append(secim.ikili_ifadeler(baslik))
+            baglam._secilen_ozetler.append(secim.ozet_konu_imzasi(haber))
     if sebepler:
         log.info("[%s] eleme: %s", baglam.ad,
                  ", ".join(f"{k}={v}" for k, v in sorted(sebepler.items())))

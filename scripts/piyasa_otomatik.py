@@ -412,10 +412,11 @@ def main() -> int:
 
     post_id = None
     baglanti = None
+    story_yayinlandi = False
 
     # a) Instagram Carousel & Story
     def _is_ig():
-        nonlocal post_id, baglanti
+        nonlocal post_id, baglanti, story_yayinlandi
         # ⚠️ YALNIZCA STORY (23 Kas 2026, kullanıcı kararı). ÖLÇÜLDÜ:
         # piyasa bülteni 11 gönderide toplam 476 erişim, TOPLAM 1
         # etkileşim — erişimi en düşük 5 gönderinin beşi de buydu.
@@ -448,6 +449,7 @@ def main() -> int:
             for s_url in slayt_urlleri:
                 instagram.story_yayinla(s_url, ayarlar)
             with _lock:
+                story_yayinlandi = True
                 sonuclar.append(f"📱 Instagram Story (9:16 - {len(slayt_urlleri)} slayt) paylaşıldı")
         except Exception as e:
             log.warning("Instagram story hatası: %s", e)
@@ -561,9 +563,11 @@ def main() -> int:
     )
 
     if not args.kuru:
-        # Yalnızca Instagram başarıyla yayınlandıysa (veya config'de kapalıysa) bülteni tamamlandı say
+        # Yalnızca Instagram (carousel veya story-only kipinde Story) yayınlandıysa kilitle
         ig_aktif = bool(ayarlar.get("instagram", {}).get("hesap_kullanici_adi"))
-        if post_id or not ig_aktif:
+        yalniz_story_kipli = bool((ayarlar.get("piyasa") or {}).get("instagram_yalnizca_story", True))
+        basarili_ig = bool(post_id) or (yalniz_story_kipli and story_yayinlandi)
+        if basarili_ig or not ig_aktif:
             con.execute(
                 "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
                 "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
