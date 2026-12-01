@@ -432,7 +432,10 @@ def katman0_mukerrer_denetimi(con, haber, ayarlar: dict) -> tuple[bool, str]:
     for onceki_k, onceki_i in gecmis:
         ortak_k = secim.ortak_kelime(ozgun_kelimeler, onceki_k - _K0_GENEL_KALIP)
         ortak_i = secim.ortak_kelime(isimler, onceki_i)
-        if (ortak_i and (len(ortak_k) >= 1 or len(ortak_i) >= 2)) or len(ortak_k) >= 2:
+        # Özel isimler de `ozgun_kelimeler` içinde sayıldığı için tek bir ortak
+        # kelime/özel isim (örn. yalnızca "İran" veya "Boğazı") tek başına eşleşme
+        # yaratmamalı; en az 2 anlamlı ortak sözcük şarttır.
+        if len(ortak_k) >= 2 or len(ortak_i) >= 2:
             cakisan = ", ".join(ortak_i or list(ortak_k)[:2])
             return False, f"son 48 saatte benzer haber yayınlanmış/onayda ({cakisan})"
 

@@ -434,6 +434,45 @@ class TestOtoYayin724(unittest.TestCase):
         self.assertIn(301, isaret_ok)
         con_p.close()
 
+    def test_tek_ozel_isim_yalniz_basina_mukerrer_sayilmaz(self):
+        con = _db()
+        _haber_ekle(
+            con,
+            hid=401,
+            baslik="İstanbul Boğazı gemi trafiğine kapatıldı",
+            puan=8,
+            durum="yayinlandi",
+        )
+        _haber_ekle(
+            con,
+            hid=402,
+            baslik="İran'da nükleer müzakere heyeti toplandı",
+            puan=7,
+            durum="yayinlandi",
+        )
+        con.execute("UPDATE haberler SET gonderim_zamani = datetime('now') WHERE id IN (401, 402)")
+        con.commit()
+
+        hurmuz = {
+            "id": 403,
+            "ig_baslik": "İran duyurdu: Hürmüz Boğazı'nda iki petrol tankeri mayına çarptı",
+            "baslik_orj": "Hürmüz Boğazı'nda iki petrol tankeri mayına çarparak patladı",
+        }
+        with patch.object(secim, "_instagram_gecmisi", return_value=[]):
+            ok_hurmuz, neden_hurmuz = otomatik_onay.katman0_mukerrer_denetimi(con, hurmuz, AYARLAR)
+        self.assertTrue(ok_hurmuz, neden_hurmuz)
+
+        # Aynı olayda 2+ anlamlı kelime çakışması varsa yakalanmalı
+        gercek_mukerrer = {
+            "id": 404,
+            "ig_baslik": "İstanbul Boğazı gemi geçişine yeniden açıldı",
+            "baslik_orj": "İstanbul Boğazı gemi geçişine yeniden açıldı",
+        }
+        with patch.object(secim, "_instagram_gecmisi", return_value=[]):
+            ok_muk, _ = otomatik_onay.katman0_mukerrer_denetimi(con, gercek_mukerrer, AYARLAR)
+        self.assertFalse(ok_muk)
+        con.close()
+
 
 if __name__ == "__main__":
     unittest.main()

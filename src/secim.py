@@ -477,9 +477,9 @@ def olay_tekrari_mi(
     ortak_k = ortak_kelime(k1, k2)
     ortak_i = ortak_kelime(i1, i2)
 
-    if tek_ozel_ve_kelime and ortak_i and len(ortak_k) >= 1:
+    if tek_ozel_ve_kelime and ortak_i and (len(ortak_k) >= 2 or len(ortak_i) >= 2):
         return True
-    if len(ortak_k) >= ortak_esik and ortak_i:
+    if len(ortak_k) >= max(2, ortak_esik) and ortak_i:
         return True
     if len(ortak_k) >= gecmis_esik:
         return True
@@ -958,7 +958,7 @@ def oneri_adaylari(havuz: list, ayarlar: dict, azami: int,
             continue
         puan_h = (h["onem_puani"] if "onem_puani" in h.keys() else None) or 0
         if gecmis_liste and puan_h < muafiyet and any(
-            olay_tekrari_mi(imza, ok, 1, gecmis_esik, tek_ozel_ve_kelime=True)
+            olay_tekrari_mi(imza, ok, 2, gecmis_esik, tek_ozel_ve_kelime=True)
             for ok in gecmis_liste
         ):
             log.debug("öneri havuzunda daha önce sunulan olay, atlanıyor: %s",

@@ -415,7 +415,7 @@ def uygun_mu(haber, baglam: Baglam) -> tuple[bool, str]:
             ortak_i = secim.ortak_kelime(isimler, onceki_i)
             if secim.olay_tekrari_mi(
                 (kelimeler, isimler), (onceki_k, onceki_i),
-                ortak_esik=1, gecmis_esik=baglam.gecmis_esik,
+                ortak_esik=2, gecmis_esik=baglam.gecmis_esik,
                 tek_ozel_ve_kelime=True,
                 ikili1=ikililer,
                 ikili2=None,

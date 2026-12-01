@@ -1253,7 +1253,7 @@ def populer_onerileri_gonder(con, ayarlar: dict, kuru: bool = False) -> int:
         ):
             continue
         if any(
-            secim.olay_tekrari_mi(imza, ok, 1, 3, tek_ozel_ve_kelime=True)
+            secim.olay_tekrari_mi(imza, ok, 2, 3, tek_ozel_ve_kelime=True)
             for ok in gecmis_oneri
         ):
             continue
