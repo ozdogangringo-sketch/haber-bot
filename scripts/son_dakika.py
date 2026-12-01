@@ -253,8 +253,7 @@ def planli_yayinlari_isle(con, ayarlar: dict) -> int:
 
     # onay_isle bu modülü import ediyor (çoklu seçimde tekil post
     # üretmek için); tepede import edersek döngü oluşur.
-    sys.path.insert(0, str(KOK / "scripts"))
-    import onay_isle                                   # noqa: E402
+    from scripts import onay_isle                      # noqa: E402
 
     yayinlanan = 0
     for satir in bekleyen:
@@ -343,6 +342,7 @@ def planli_yayinlari_isle(con, ayarlar: dict) -> int:
             kanallar = satir["yayin_kanallari"] if "yayin_kanallari" in satir.keys() else None
             basan_etiket = "otomatik (planlı)" if oto_mu else "zamanlanmış"
             onay_isle.yayinla(con, ayarlar, haberler, mesaj_id, basan_etiket, kanallar=kanallar)
+            sayaci_artir(con)
             yayinlanan += 1
         except Exception as e:
             log.exception("planlı yayın patladı (%s)", mesaj_id)
@@ -541,7 +541,6 @@ def _oto_zamanli_planla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
          utc_hedef.isoformat(), otomatik_onay.OTO_YAYIN_KANALLARI, taze["id"]),
     )
     otomatik_onay.oto_plan_isaretle(con, mesaj_id)
-    sayaci_artir(con)
     con.commit()
     return True, saat_str, mesaj_id
 

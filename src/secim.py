@@ -493,7 +493,13 @@ def olay_tekrari_mi(
     return False
 
 
-def _gecmis_sorgula(con, ayarlar: dict, dahil_onerilen: bool = False):
+def _gecmis_sorgula(
+    con,
+    ayarlar: dict,
+    dahil_onerilen: bool = False,
+    haric_haber_id: int | None = None,
+    haric_mesaj_id: int | None = None,
+):
     gun = (ayarlar.get("secim", {}) or {}).get("gecmis_konu_gun", 2)
     sutunlar = {col[1] for col in con.execute("PRAGMA table_info(haberler)").fetchall()}
     has_mid = "telegram_message_id" in sutunlar
@@ -518,10 +524,18 @@ def _gecmis_sorgula(con, ayarlar: dict, dahil_onerilen: bool = False):
     where_zaman = "(" + " OR ".join(zaman_parcalari) + ")" if zaman_parcalari else "1=1"
 
     izole_filtre = []
+    param_ek = []
     if "detay_sablonu" in sutunlar:
         izole_filtre.append("COALESCE(detay_sablonu, '') NOT IN ('spor_kadro', 'spor_mac_sonu')")
     if "tur" in sutunlar:
         izole_filtre.append("COALESCE(tur, '') != 'spor_otomatik'")
+    # Planlı oto yayın kendi onay_bekliyor satırıyla veya mesajıyla çarpışmasın
+    if haric_haber_id is not None and "id" in sutunlar:
+        izole_filtre.append("id != ?")
+        param_ek.append(int(haric_haber_id))
+    if haric_mesaj_id is not None and has_mid:
+        izole_filtre.append("(telegram_message_id IS NULL OR telegram_message_id != ?)")
+        param_ek.append(int(haric_mesaj_id))
     where_ek = (" AND " + " AND ".join(izole_filtre)) if izole_filtre else ""
 
     secim_kollar = ["ig_baslik", "baslik_orj"]
@@ -531,16 +545,27 @@ def _gecmis_sorgula(con, ayarlar: dict, dahil_onerilen: bool = False):
         f"""SELECT {', '.join(secim_kollar)} FROM haberler
            WHERE {where_durum}
              AND {where_zaman}{where_ek}""",
-        tuple(param_gun),
+        tuple(param_gun + param_ek),
     ).fetchall()
 
 
-def yayinlanmis_konular(con, ayarlar: dict,
-                        dahil_onerilen: bool = False) -> list[tuple[set[str], set[str]]]:
+def yayinlanmis_konular(
+    con,
+    ayarlar: dict,
+    dahil_onerilen: bool = False,
+    haric_haber_id: int | None = None,
+    haric_mesaj_id: int | None = None,
+) -> list[tuple[set[str], set[str]]]:
     """
     Son günlerde YAYINLANMIŞ, ONAYDA BEKLEYEN veya (istenirse) ÖNERİLMİŞ olaylar.
     """
-    satirlar = _gecmis_sorgula(con, ayarlar, dahil_onerilen=dahil_onerilen)
+    satirlar = _gecmis_sorgula(
+        con,
+        ayarlar,
+        dahil_onerilen=dahil_onerilen,
+        haric_haber_id=haric_haber_id,
+        haric_mesaj_id=haric_mesaj_id,
+    )
     basliklar = [b for b in ((r[0] or r[1]) for r in satirlar) if b]
 
     # ⚠️ VERİTABANI TEK KAYNAK DEĞİL — Instagram'a da soruyoruz.

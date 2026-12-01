@@ -301,11 +301,27 @@ class TestOtoYayin724(unittest.TestCase):
         otomatik_onay.oto_plan_isaretle(con, 4455)
         self.assertTrue(otomatik_onay.oto_planli_mi(con, 4455))
 
+        # Kendi bekleyen satırı yüzünden kendini mükerrer sanıp durdurmamalı!
+        with patch.object(secim, "_instagram_gecmisi", return_value=[]), \
+             patch.object(onay_isle, "yayinla") as m_yayin_ok, \
+             patch.object(telegram_bot, "sonucu_yaz"):
+            yayinlanan_adet = son_dakika.planli_yayinlari_isle(con, AYARLAR)
+            self.assertEqual(yayinlanan_adet, 1)
+            self.assertTrue(m_yayin_ok.called)
+        self.assertFalse(otomatik_onay.oto_planli_mi(con, 4455))
+
+        # Ayrı bir yayınlanmış mükerrer haber varsa K0 gerçekten durdurmalı
+        con.execute(
+            "UPDATE haberler SET durum = 'onay_bekliyor', son_dakika = 1, planlanan_yayin = ? WHERE id = 101",
+            (gecmis_hedef,),
+        )
+        otomatik_onay.oto_plan_isaretle(con, 4455)
         _haber_ekle(con, hid=102, baslik="İstanbul Boğazı gemi trafiğine kapatıldı", puan=9, durum="yayinlandi")
         con.execute("UPDATE haberler SET gonderim_zamani = datetime('now') WHERE id = 102")
         con.commit()
 
-        with patch.object(onay_isle, "yayinla") as m_yayin, \
+        with patch.object(secim, "_instagram_gecmisi", return_value=[]), \
+             patch.object(onay_isle, "yayinla") as m_yayin, \
              patch.object(telegram_bot, "sonucu_yaz") as m_sonuc:
             son_dakika.planli_yayinlari_isle(con, AYARLAR)
             self.assertFalse(m_yayin.called)

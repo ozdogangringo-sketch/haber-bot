@@ -417,7 +417,14 @@ def katman0_mukerrer_denetimi(con, haber, ayarlar: dict) -> tuple[bool, str]:
     """
     from . import secim
     h_dict = dict(haber) if hasattr(haber, "keys") else haber
-    gecmis = secim.yayinlanmis_konular(con, ayarlar)
+    hid = h_dict.get("id")
+    mid = h_dict.get("telegram_message_id")
+    gecmis = secim.yayinlanmis_konular(
+        con,
+        ayarlar,
+        haric_haber_id=int(hid) if hid else None,
+        haric_mesaj_id=int(mid) if mid else None,
+    )
     baslik = h_dict.get("ig_baslik") or h_dict.get("baslik_orj") or ""
     kelimeler, isimler = secim.konu_imzasi(baslik)
     ozgun_kelimeler = kelimeler - _K0_GENEL_KALIP
