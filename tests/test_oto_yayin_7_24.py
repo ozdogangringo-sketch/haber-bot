@@ -151,7 +151,7 @@ class TestOtoYayin724(unittest.TestCase):
             ok_no_key, _ = otomatik_onay.otomatik_yayinlanabilir(con, h_temiz, AYARLAR, gorsel_yolu=foto_yol)
             self.assertFalse(ok_no_key)
 
-    def test_oto_yayin_7_24_kurallari_ve_3_tur_tabani(self):
+    def test_oto_yayin_7_24_kurallari_ve_2_tur_tabani(self):
         con = _db()
         kapak = self.tmp_path / "kapak.jpg"
         detay = self.tmp_path / "detay.jpg"
@@ -210,12 +210,13 @@ class TestOtoYayin724(unittest.TestCase):
         h7 = _haber_ekle(con3, hid=31, baslik="Motorin litresine gece yarısı indirim geliyor", puan=7, paylasim=8, kategori="ekonomi")
         h6 = _haber_ekle(con3, hid=32, baslik="Yerel müze sergisi ziyarete açıldı", puan=6, paylasim=8, kategori="kultur")
 
-        otomatik_onay.bos_tur_sayacini_artir(con3)
+        # 1. turda (bos_tur=0) 7 puan henüz devreye girmemeli
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])):
             isaret_bos, _ = son_dakika._oto_yayin_degerlendir(con3, AYARLAR, [h7, h6], {31: 2, 32: 1})
             self.assertEqual(isaret_bos, {})
 
+        # 1 boş tur sonrası 2. turda (bos_tur=1) 7 puan devreye girmeli, 6 puan asla çıkmamalı
         otomatik_onay.bos_tur_sayacini_artir(con3)
         planli3 = []
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
@@ -226,7 +227,6 @@ class TestOtoYayin724(unittest.TestCase):
             self.assertNotIn(32, isaret_7)
 
         con4 = _db()
-        otomatik_onay.bos_tur_sayacini_artir(con4)
         otomatik_onay.bos_tur_sayacini_artir(con4)
         h6_only = _haber_ekle(con4, hid=33, baslik="Kültür festivali programı duyuruldu", puan=6)
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
@@ -471,6 +471,55 @@ class TestOtoYayin724(unittest.TestCase):
         with patch.object(secim, "_instagram_gecmisi", return_value=[]):
             ok_muk, _ = otomatik_onay.katman0_mukerrer_denetimi(con, gercek_mukerrer, AYARLAR)
         self.assertFalse(ok_muk)
+        con.close()
+
+    def test_kalici_ret_kara_listeye_eklenir_ve_7_puan_ac_kalmaz(self):
+        con = _db()
+        kapak = self.tmp_path / "kapak_ret.jpg"
+        Image.new("RGB", (1080, 1920), (10, 20, 30)).save(kapak)
+        slayt_sonuc = [{"id": 1, "yol": kapak, "katman": "haber", "atif": ""}]
+
+        # 4 adet 8/9 puanlı haber kalıcı kapılarda eleniyor olsa bile:
+        # 1) "✓ 0 mükerrer denetimi" raporu varken K2/K3 reddi kara listeye yazılmalı,
+        # 2) bos_tur=1 iken 7 puanlı aday hazırlık bütçesi yüzünden aç kalmamalı.
+        aday_8_9 = [
+            _haber_ekle(con, hid=501, baslik="Emeklilik başvurusu son gün uyarısı", puan=9),
+            _haber_ekle(con, hid=502, baslik="Akaryakıta çift zam açıklaması", puan=8),
+            _haber_ekle(con, hid=503, baslik="Müteahhit firar etti kırmızı bülten", puan=8),
+            _haber_ekle(con, hid=504, baslik="Usta aktör vefat etti haberi", puan=9),
+        ]
+        aday_7 = _haber_ekle(con, hid=505, baslik="İstanbul yüksek kesimlere kar uyarısı", puan=7)
+        aday_k0 = _haber_ekle(con, hid=506, baslik="K0 mükerrerden düşen ayrı haber", puan=8)
+        otomatik_onay.bos_tur_sayacini_artir(con)
+
+        def _fake_kontrol(c, h, a, gorsel_yolu=None):
+            hid = h["id"]
+            if hid in (501, 502, 503, 504):
+                return False, [
+                    "✓ 0 mükerrer denetimi: mükerrer değil, taze ve özgün konu",
+                    "✗ 2 kaynak güveni: tek kaynak ve başka kaynak doğrulamıyor",
+                ]
+            if hid == 506:
+                return False, ["✗ 0 mükerrer denetimi: son 48 saatte benzer haber yayınlanmış/onayda"]
+            return True, ["✓ ok"]
+
+        planli = []
+        with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", side_effect=_fake_kontrol), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append((t["id"], dakika, mod_etiket)) or (True, "21:42", 9600))):
+            isaret, _ = son_dakika._oto_yayin_degerlendir(
+                con,
+                AYARLAR,
+                aday_8_9 + [aday_k0, aday_7],
+                {501: 1, 502: 1, 503: 1, 504: 1, 505: 2, 506: 1},
+            )
+
+        self.assertEqual(planli, [(505, 30, "2 tur kuralı · 7 puan")])
+        self.assertIn(505, isaret)
+        elendi = son_dakika._oto_elendi_oku(con)
+        for hid in (501, 502, 503, 504):
+            self.assertIn(hid, elendi)
+        self.assertNotIn(506, elendi)
         con.close()
 
 

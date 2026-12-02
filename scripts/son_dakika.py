@@ -497,7 +497,7 @@ def _oto_hemen_yayinla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
 def _oto_zamanli_planla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
                         katman_raporu: list[str], dakika: int = 30,
                         mod_etiket: str = "") -> tuple[bool, str, int | None]:
-    """8 veya 3-tur 7 puanlı (ya da 2. 9+) haberi dakika sonra yayınlanmak üzere kuyruğa alır."""
+    """8 veya 2-tur 7 puanlı (ya da 2. 9+) haberi dakika sonra yayınlanmak üzere kuyruğa alır."""
     yerel_yollar = [s["yol"] for s in sonuclar if s.get("yol")]
     yuklemeler = upload_image.hepsini_yukle(yerel_yollar, ayarlar)
     urller = [y["url"] for y in yuklemeler]
@@ -598,7 +598,7 @@ def _havuzdan_oto_yedekler(
 ) -> list:
     """
     Bu saatlik taze önerilerde uygun aday yoksa son 12 saatlik havuzdan
-    (örn. önceki turda geçici 429 alan 8+ puanlılar veya 3 tur tabanı için 7+lar)
+    (örn. önceki turda geçici 429 alan 8+ puanlılar veya 2 tur tabanı için 7+lar)
     henüz elenmemiş ve yayınlanmamış adayları döndürür.
     """
     try:
@@ -637,7 +637,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
     7/24 Akıllı Otomatik Yayın Motoru (maks 2 yayın/tur):
       - 9+ puanlılar anında (birden fazla varsa 5 dk arayla)
       - 9+ yoksa veya tek 9+ varsa en yüksek gizli_oncelik'li 1 adet 8 puan (30 dk gecikme)
-      - 3 tur boyunca hiç haber yayınlanmadıysa ve 8+ yoksa en yüksek gizli_oncelik'li 1 adet 7 puan (30 dk)
+      - 2 tur boyunca hiç haber yayınlanmadıysa ve 8+ yoksa en yüksek gizli_oncelik'li 1 adet 7 puan (30 dk)
       - Güncel turda uygun aday çıkmazsa son 12 saatlik havuzdan geçici hatalı/uygun adaylar denenir
       - 6 ve altı ASLA otomatik yayınlanmaz
       - Ban riski, K0-K4, LLM K3, gerçek basın fotoğrafı ve vefat grafik güvenlik kapısı ZORUNLUDUR.
@@ -674,7 +674,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
     hemen_yayinlandi = False
     secili_8_veya_7_var = False
     hazirlik_denemesi = 0
-    AZAMI_HAZIRLIK = 4
+    AZAMI_HAZIRLIK = 6
 
     def _hazirla_ve_dogrula(h_row) -> tuple[dict | None, list[dict] | None, list[str]]:
         nonlocal hazirlik_denemesi
@@ -709,7 +709,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
             elendi_set.add(taze["id"])
             _oto_elendi_ekle(con, taze["id"])
             return None, None, []
-        if final_puan == 7 and (bos_tur < 2 or bekleyen_plan_var or secili_8_veya_7_var):
+        if final_puan == 7 and (bos_tur < 1 or bekleyen_plan_var or secili_8_veya_7_var):
             log.info("oto-yayın 7 puan koşulu sağlanmıyor (bos_tur=%d) #%s", bos_tur, taze["id"])
             return None, None, []
 
@@ -733,7 +733,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
         for sat in rapor:
             log.info("  [oto #%s] %s", taze["id"], sat)
         if not uygun_mu:
-            if not _gecici_red_mi(rapor) and "0 mükerrer denetimi" not in " ".join(rapor):
+            if not _gecici_red_mi(rapor) and "✗ 0 mükerrer denetimi" not in " ".join(rapor):
                 elendi_set.add(taze["id"])
                 _oto_elendi_ekle(con, taze["id"])
             return None, None, rapor
@@ -812,11 +812,11 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                             oto_sayac += 1
                             secili_8_veya_7_var = True
                             break
-                elif final_puan >= 7 and not secili_8_veya_7_var and (final_puan == 8 or (oto_sayac == 0 and bos_tur >= 2)):
+                elif final_puan >= 7 and not secili_8_veya_7_var and (final_puan == 8 or (oto_sayac == 0 and bos_tur >= 1)):
                     ok_p, saat_s, _ = _oto_zamanli_planla(
                         con, ayarlar, taze, sonuclar, rapor,
                         dakika=30,
-                        mod_etiket=("8 puan · 30 dk" if final_puan == 8 else "3 tur kuralı · 7 puan"),
+                        mod_etiket=("8 puan · 30 dk" if final_puan == 8 else "2 tur kuralı · 7 puan"),
                     )
                     if ok_p:
                         isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"
@@ -824,8 +824,8 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                         secili_8_veya_7_var = True
                         break
 
-    # 3. Aşama: 3 tur üst üste hiç yayın yoksa ve 8+ çıkmadıysa -> en iyi 7 puan (30 dk)
-    if oto_sayac == 0 and bos_tur >= 2 and not bekleyen_plan_var:
+    # 3. Aşama: 2 tur üst üste hiç yayın yoksa ve 8+ çıkmadıysa -> en iyi 7 puan (30 dk)
+    if oto_sayac == 0 and bos_tur >= 1 and not bekleyen_plan_var:
         for h in sirali:
             if int(h["onem_puani"] or 0) != 7:
                 continue
@@ -842,7 +842,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                     break
             elif final_puan >= 7:
                 ok_p, saat_s, _ = _oto_zamanli_planla(
-                    con, ayarlar, taze, sonuclar, rapor, dakika=30, mod_etiket=f"3 tur kuralı · {final_puan} puan"
+                    con, ayarlar, taze, sonuclar, rapor, dakika=30, mod_etiket=f"2 tur kuralı · {final_puan} puan"
                 )
                 if ok_p:
                     isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"
@@ -851,7 +851,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
 
     # 4. Aşama: Güncel öneri diliminden hiç oto-yayın çıkmadıysa son 12 saatlik havuzdan kurtar
     if oto_sayac == 0 and not bekleyen_plan_var and not secili_8_veya_7_var:
-        min_havuz_puan = 7 if bos_tur >= 2 else esik_oto
+        min_havuz_puan = 7 if bos_tur >= 1 else esik_oto
         yedekler = _havuzdan_oto_yedekler(
             con, haric_idler={h["id"] for h in sirali} | elendi_set, min_puan=min_havuz_puan
         )
@@ -871,7 +871,7 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                     hemen_yayinlandi = True
                     break
             elif final_puan >= 7:
-                mod_etiket = "havuz 8 puan · 30 dk" if final_puan == 8 else "3 tur havuz · 7 puan"
+                mod_etiket = "havuz 8 puan · 30 dk" if final_puan == 8 else "2 tur havuz · 7 puan"
                 ok_p, saat_s, _ = _oto_zamanli_planla(
                     con, ayarlar, taze, sonuclar, rapor, dakika=30, mod_etiket=mod_etiket
                 )
