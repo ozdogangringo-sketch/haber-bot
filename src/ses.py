@@ -375,19 +375,10 @@ def slayt_metinleri(haberler: List[Any], ayarlar: Optional[Dict[str, Any]], slay
         _slayt_metni(haberler[0], "slayt_ozet", ayarlar),
     )
 
-    # ⚠️ DETAY SAYFALARI DA OKUNUYOR (23 Kas 2026, kullanıcı isteği:
-    # *"metin azalırsa detay sayfasındakileri de okuyalım mutlaka
-    # seslendirmede"*). Önce yalnızca kapak okunuyordu ve ayrıntı
-    # sayfaları SESSİZ geçiyordu — izleyici ekranda metin görüyor ama
-    # ses susuyordu.
-    #
-    # ⚠️ NİYE ŞİMDİ GÜVENLİ: aynı gün `detay_metni` hedefi 4-5
-    # paragraftan 3'e çekildi (ölçüm: 2 sayfa 101 izlenme, 3 sayfa 60).
-    # Daha önce 4-5 paragrafı okumak videoyu belirgin uzatırdı.
-    #
-    # Paragraflar sayfalara SIRAYLA dağıtılıyor; sayfadan çok paragraf
-    # varsa son sayfa kalanları topluyor (metin sessizce DÜŞMESİN).
-    if _ayar(ayarlar, "detay_okunsun", True):
+    # ⚠️ Tek haberli postta varsayılan olarak YALNIZCA kapak seslendirilir
+    # (5 Ara 2026, kullanıcı kararı). detay_okunsun: true yapılırsa paragraflar
+    # sayfalara SIRAYLA dağıtılır; sayfadan çok paragraf varsa son sayfa kalanları toplar.
+    if _ayar(ayarlar, "detay_okunsun", False):
         detay = _slayt_metni(haberler[0], "detay_metni", ayarlar)
         paragraflar = [x.strip() for x in (detay or "").split("\n\n") if x.strip()]
         detay_slayt = max(0, slayt_sayisi - 1)
@@ -489,7 +480,8 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
     """Onaylanan 9:16 karelerden seslendirmeli video; dönüş her zaman "_sesli" adlı.
 
     Okunan slayt, sesi bitene kadar ekranda kalır; diğerleri video.slayt_surelerini_hesapla
-    kadar. Kapanış çağrısı son slaytın SONUNA yaslanır (tek slaytta kapak sesinin ardına).
+    kadar. Kapanış çağrısı son sesli slaytın ardından gelir (yalnızca kapak okunduğunda
+    1. slaytın hemen ardına, turda son slaytın sonuna yaslanır).
     Seslendirme düşerse video seslendirmesiz çıkar ve sonuc["anlatim"] False olur.
     """
     from . import video
@@ -522,15 +514,28 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
     sure_ses = [ses_suresi_ogren(s) if s else 0.0 for s in sesler]
     for i, d in enumerate(sure_ses):
         if d:
-            sureler[i] = round(max(sureler[i], ANLATIM_ONCESI_SN + d + ANLATIM_SONRASI_SN + GECIS_SN), 2)
+            gecis = GECIS_SN if i < n - 1 else 0.0
+            sureler[i] = round(max(sureler[i], ANLATIM_ONCESI_SN + d + ANLATIM_SONRASI_SN + gecis), 2)
     parcalar = [(s, sum(sureler[:i]) + ANLATIM_ONCESI_SN) for i, s in enumerate(sesler) if s]
     if cagri:
         d_cagri = ses_suresi_ogren(cagri)
-        son_bas = sum(sureler[:-1])
-        asgari = son_bas + (ANLATIM_ONCESI_SN + sure_ses[-1] + CAGRI_ARASI_SN if sesler[-1] else CAGRI_ARASI_SN)
-        # Bu projede son slayt geçiş payı yemez: video sonu = sürelerin toplamı
-        sureler[-1] = round(max(sureler[-1], asgari - son_bas + d_cagri + ANLATIM_SONRASI_SN), 2)
-        parcalar.append((cagri, max(asgari, sum(sureler) - d_cagri - ANLATIM_SONRASI_SN)))
+        # Son sesli slaytın ardından yerleşir: tek haberde 1. slaytta anlatımın hemen ardına,
+        # çok slaytlı sesli turda son slaytın sonuna yaslanır.
+        son_sesli_idx = max(i for i, s in enumerate(sesler) if s)
+        son_sesli_bas = sum(sureler[:son_sesli_idx])
+        asgari = son_sesli_bas + ANLATIM_ONCESI_SN + sure_ses[son_sesli_idx] + CAGRI_ARASI_SN
+        son_slayt_mi = (son_sesli_idx == n - 1)
+        gecis = 0.0 if son_slayt_mi else GECIS_SN
+        sureler[son_sesli_idx] = round(
+            max(sureler[son_sesli_idx], asgari - son_sesli_bas + d_cagri + ANLATIM_SONRASI_SN + gecis),
+            2,
+        )
+        cagri_bas = (
+            max(asgari, sum(sureler) - d_cagri - ANLATIM_SONRASI_SN)
+            if son_slayt_mi
+            else asgari
+        )
+        parcalar.append((cagri, cagri_bas))
 
     sessiz_gecici = CIKTI / f"gecici_anlatim_{os.getpid()}_{int(time.time() * 1000)}.mp4"
     sessiz = Path(video.slaytlardan_reels_uret(dikey_gorseller, cikti_yolu=sessiz_gecici, fps=30, gecis_suresi=GECIS_SN,

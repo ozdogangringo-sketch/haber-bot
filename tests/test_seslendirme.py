@@ -2,8 +2,10 @@
 tests/test_seslendirme.py — "🎙️ Sesli Yayınla" sözleşmesi (2026-09-26, postedm'den).
 
   * Okunan metin slayttakiyle AYNI: içerik filtresinden geçmiş başlık + özet.
-  * Yalnızca kapak okunur; "basliklar" kipinde turdaki her haberin başlığı kendi
-    slaytında. Ekonomi turunun ısı haritası/tablo slaytında haber metni okunmaz.
+  * Yalnızca kapak okunur (detay_okunsun: false); kapanış çağrısı tek haberde
+    1. slaytın hemen ardına, "basliklar" kipinde ise her haber kendi slaytında
+    olduğu için son slaytın sonuna yaslanır. Ekonomi turunun ısı haritası/tablo
+    slaytında haber metni okunmaz.
   * Ses config.yaml › seslendirme'den; kütüphaneden kalkarsa yedeğe düşülür.
   * Çıktı her zaman "_sesli": youtube_icin_sesli_video_hazirla adında "_yt" olmayan
     videonun sesini fon müziğiyle DEĞİŞTİRİYORDU — anlatım silinirdi.
@@ -173,7 +175,7 @@ class TestKaristirma(unittest.TestCase):
 
 
 class TestZamanlama(unittest.TestCase):
-    def _uret(self, kip="kapak", anahtar=True):
+    def _uret(self, kip="kapak", anahtar=True, detay_sureleri=None, haberler=None):
         yakalanan = {}
         sesler = {}
 
@@ -188,33 +190,54 @@ class TestZamanlama(unittest.TestCase):
             return Path("/tmp/reels_x.mp4")
 
         cagri = Path("/tmp/cagri.mp3")
+        varsayilan_sureler = detay_sureleri or [4.2, 3.1, 3.1]
+        h_listesi = haberler or [_haber(1), _haber(2), _haber(3)]
         with patch.object(ses, "metin_seslendir", side_effect=tts), \
              patch.object(ses, "_onbellekli_seslendir", return_value=cagri), \
              patch.object(ses, "ses_suresi_ogren", side_effect=lambda y: 3.0 if y == cagri else (9.0 if str(y).endswith("0.mp3") else 2.0)), \
-             patch.object(video, "slayt_surelerini_hesapla", return_value=[4.2, 5.0, 5.0]), \
+             patch.object(video, "slayt_surelerini_hesapla", return_value=varsayilan_sureler), \
              patch.object(video, "slaytlardan_reels_uret", side_effect=reels), \
              patch.object(ses, "_anlatim_izi", side_effect=lambda p, t, c: yakalanan.update(parcalar=p, toplam=t) or c), \
              patch.object(ses, "sesli_video_hazirla", side_effect=lambda v, k, m, a=None, **kw: yakalanan.update(konusma=k, muzik=m) or Path("/tmp/reels_x_sesli.mp4")):
             sonuc = {}
-            ses.anlatimli_video_uret(["a.jpg", "b.jpg", "c.jpg"], [_haber(1), _haber(2), _haber(3)],
+            ses.anlatimli_video_uret(["a.jpg", "b.jpg", "c.jpg"], h_listesi,
                                      _ayar(tur_kipi=kip), muzik=True, sonuc=sonuc)
         yakalanan["sonuc"] = sonuc
         return yakalanan, cagri
 
-    def test_kapak_ses_bitene_kadar_cagri_sonda(self):
-        y, cagri = self._uret()
-        self.assertEqual(y["sureler"][0], round(ses.ANLATIM_ONCESI_SN + 9 + ses.ANLATIM_SONRASI_SN + ses.GECIS_SN, 2))
+    def test_kapak_ses_ve_cagri_birinci_slaytta_detay_hizli(self):
+        y, cagri = self._uret(haberler=[_haber(1, detay_metni="Bir.\n\nİki.")])
+        beklenen_kapak = round(
+            ses.ANLATIM_ONCESI_SN + 9.0 + ses.CAGRI_ARASI_SN + 3.0 + ses.ANLATIM_SONRASI_SN + ses.GECIS_SN,
+            2,
+        )
+        self.assertEqual(y["sureler"][0], beklenen_kapak)
+        # Detay slaytları seslendirmesiz, temel süreleriyle (3.1 sn) kalır
+        self.assertEqual(y["sureler"][1:], [3.1, 3.1])
+        self.assertEqual(len(y["parcalar"]), 2)
         self.assertEqual(y["parcalar"][0][1], ses.ANLATIM_ONCESI_SN)
-        cagri_bas = y["parcalar"][-1][1]
-        self.assertEqual(y["parcalar"][-1][0], cagri)
-        self.assertGreaterEqual(cagri_bas, sum(y["sureler"][:-1]) + ses.CAGRI_ARASI_SN)
-        self.assertAlmostEqual(cagri_bas + 3.0 + ses.ANLATIM_SONRASI_SN, sum(y["sureler"]))
+        cagri_bas = y["parcalar"][1][1]
+        self.assertEqual(y["parcalar"][1][0], cagri)
+        self.assertAlmostEqual(cagri_bas, ses.ANLATIM_ONCESI_SN + 9.0 + ses.CAGRI_ARASI_SN)
+        self.assertLessEqual(cagri_bas + 3.0 + ses.ANLATIM_SONRASI_SN, y["sureler"][0])
         self.assertTrue(y["sonuc"]["anlatim"])
 
-    def test_basliklar_kipinde_her_ses_kendi_slaytinda(self):
-        y, _ = self._uret(kip="basliklar")
+    def test_tek_haber_varsayilan_ayarla_yalniz_birinci_slayt_sesli(self):
+        """Gerçek config.yaml (tur_kipi=basliklar, detay_okunsun=false) tek haberde kapak+çağrı 1. slaytta."""
+        y, cagri = self._uret(kip=AYARLAR["seslendirme"]["tur_kipi"],
+                              haberler=[_haber(1, detay_metni="Detay 1.\n\nDetay 2.")])
+        self.assertEqual(len(y["parcalar"]), 2)
+        self.assertEqual(y["parcalar"][1][0], cagri)
+        self.assertEqual(y["sureler"][1:], [3.1, 3.1])
+
+    def test_basliklar_kipinde_her_ses_kendi_slaytinda_ve_cagri_sonda(self):
+        y, cagri = self._uret(kip="basliklar")
         baslangiclar = [p[1] for p in y["parcalar"][:3]]
         self.assertEqual(baslangiclar, [ses.ANLATIM_ONCESI_SN + sum(y["sureler"][:i]) for i in range(3)])
+        cagri_bas = y["parcalar"][-1][1]
+        self.assertEqual(y["parcalar"][-1][0], cagri)
+        self.assertGreaterEqual(cagri_bas, sum(y["sureler"][:-1]) + ses.ANLATIM_ONCESI_SN + 2.0 + ses.CAGRI_ARASI_SN - 1e-6)
+        self.assertAlmostEqual(cagri_bas + 3.0 + ses.ANLATIM_SONRASI_SN, sum(y["sureler"]))
 
     def test_anahtar_yoksa_seslendirmesiz_ama_muzikli(self):
         y, _ = self._uret(anahtar=False)

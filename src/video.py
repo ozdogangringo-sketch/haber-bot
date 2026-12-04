@@ -256,10 +256,10 @@ def slayt_surelerini_hesapla(
     Her slayt için içerik ve kelime yoğunluğuna göre akıllı dinamik süre (saniye) listesi döner.
 
     * 1. Slayt (Kapak / Kanca): 4.2 saniye (Görsel ve başlığı algılamak için ideal).
-    * 2. ve Sonraki Slaytlar (Detay):
-      - Kelime sayısına göre: 4.8s ila 6.2s arasında otomatik ölçeklenir.
-      - Ortalama Türkçe sessiz okuma hızına (saniyede ~3-3.5 kelime) göre insani okuma payı bırakılır.
-      - Toplam video süresi 15 - 20 saniye bandında tutulur (Reels/Shorts zirve retention süresi).
+    * 2. ve Sonraki Slaytlar (Detay — 5 Ara 2026 hızlı fon müzikli akış):
+      - Kelime sayısına göre: 2.8s ila 3.5s arasında otomatik ölçeklenir.
+      - Tek haberli sesli videolarda 1. slayt kapak + çağrısı (~12-15 sn) sonrası
+        detay sayfaları fon müziğiyle toplam ~18-22 saniyelik akışta kalır.
     """
     if toplam_slayt <= 0:
         return []
@@ -283,8 +283,8 @@ def slayt_surelerini_hesapla(
             if paragraf_dilimi:
                 kelime_sayisi = sum(len(p.split()) for p in paragraf_dilimi)
 
-        # Taban 4.5 sn + her 20 kelime için +0.5 sn ek süre (Min 4.8 sn, Maks 6.2 sn)
-        hesaplanan = 4.5 + min(1.7, max(0.3, (kelime_sayisi / 20.0) * 0.5))
+        # Taban 2.8 sn + kelime yoğunluğuna göre en fazla +0.7 sn ek süre (Min 2.8 sn, Maks 3.5 sn)
+        hesaplanan = 2.8 + min(0.7, max(0.0, (kelime_sayisi / 100.0) * 0.7))
         sureler.append(round(hesaplanan, 2))
 
     return sureler

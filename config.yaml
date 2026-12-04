@@ -1302,12 +1302,12 @@ seslendirme:
     style: 0.0
     use_speaker_boost: true
     speed: 1.22
-  # ⚠️ DETAY SAYFALARI SESLENDİRİLSİN Mİ (23 Kas 2026, kullanıcı isteği).
-  # Önce yalnızca kapak okunuyordu, ayrıntı sayfaları sessiz geçiyordu —
-  # izleyici ekranda metin görüyor ama ses susuyordu.
-  # Aynı gün detay_metni 4-5 paragraftan 3'e çekildiği için video
-  # belirgin uzamıyor. false = eski davranış (yalnız kapak).
-  detay_okunsun: true
+  # ⚠️ YALNIZCA İLK SAYFA SESLENDİRİLİR (5 Ara 2026, kullanıcı kararı).
+  # Detay sayfalarının okunması videoları ~52-62 saniyeye çıkarıp izlenmeyi
+  # düşürdüğü için tek haberli postlarda yalnızca kapak (kanca+başlık+özet +
+  # hemen ardında kapanış çağrısı) seslendirilir; detay sayfaları fon müziğiyle
+  # hızlı (2.8-3.5 sn) akar. true yapılırsa detay sayfaları da seslendirilir.
+  detay_okunsun: false
   hedef_lufs: -14
   fon_muzik_seviyesi: 0.55              # Arka plan fon müziği seviyesi (konuşma esnasında da net duyulması için 0.55 + normalize=0)
   # Tek haberli postta (son dakika) her zaman kapak: başlık + özet.

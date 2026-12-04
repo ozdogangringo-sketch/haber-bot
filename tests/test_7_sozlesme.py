@@ -6476,31 +6476,28 @@ def test_detay_iki_sayfa_ve_seslendiriliyor() -> None:
             "detay_metni hedefi 3 paragraf (2 sayfa bandı)",
             "4-5 paragraf ~900+ karakter = 3 sayfa üretiyor, izlenme %40 düşüyor")
 
-    # --- Detay sayfaları seslendirmede okunuyor mu ---
+    # --- Tek haberde varsayılan yalnız kapak seslendirilir (5 Ara 2026 kararı) ---
     _tam = yaml.safe_load((KOK / "config.yaml").read_text(encoding="utf-8"))
     _h = {"ig_baslik": "Sürücüye ceza kesildi", "slayt_ozet": "Adli işlem başlatıldı.",
           "detay_metni": "Birinci paragraf.\n\nİkinci paragraf.\n\nÜçüncü paragraf.",
           "kategori": "turkiye"}
     _m = _ses.slayt_metinleri([_h], _tam, 3)
-    denetle(bool(_m[1]) and bool(_m[2]),
-            "tek haberde detay sayfaları seslendiriliyor",
-            "ekranda metin var ama ses susuyor")
+    denetle(bool(_m[0]) and _m[1] is None and _m[2] is None,
+            "tek haberde yalnızca kapak seslendiriliyor, detay sessiz",
+            "detay sayfaları da okunuyor — video ~52-62 sn uzuyor")
 
-    # ⚠️ HİÇBİR PARAGRAF DÜŞMEMELİ — sayfadan çok paragraf varsa
-    # son sayfa kalanları toplamalı.
-    _okunan = " ".join(x for x in _m if x)
+    # --- detay_okunsun: true açılırsa tüm paragraflar eksiksiz dağıtılıyor mu ---
+    _acik = _copy.deepcopy(_tam)
+    _acik["seslendirme"]["detay_okunsun"] = True
+    _ma = _ses.slayt_metinleri([_h], _acik, 3)
+    denetle(bool(_ma[1]) and bool(_ma[2]),
+            "detay_okunsun: true detay sayfalarını seslendiriyor",
+            "ekranda metin var ama detay seslendirme açılmıyor")
+    _okunan = " ".join(x for x in _ma if x)
     for _par in ("Birinci", "İkinci", "Üçüncü"):
         denetle(_par in _okunan,
-                f"paragraf seslendirmede kayboluyor mu ({_par})",
+                f"detay_okunsun açıkken paragraf kayboluyor mu ({_par})",
                 "sayfadan çok paragraf varsa metin sessizce düşüyor")
-
-    # --- Ayar gerçekten kapatabiliyor mu ---
-    _kapali = _copy.deepcopy(_tam)
-    _kapali["seslendirme"]["detay_okunsun"] = False
-    _mk = _ses.slayt_metinleri([_h], _kapali, 3)
-    denetle(_mk[1] is None and _mk[2] is None,
-            "detay_okunsun: false eski davranışa dönüyor",
-            "ayar okunmuyor, özellik kapatılamıyor")
 
     # --- TUR davranışı DEĞİŞMEMELİ (her slayt kendi başlığını okur) ---
     _mt = _ses.slayt_metinleri([_h, dict(_h, ig_baslik="İkinci haber")], _tam, 3)
