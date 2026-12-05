@@ -261,6 +261,8 @@ def _corbadan_gorsel_adaylari(
     Ayrıştırılmış HTML çorbasından benzersiz, yüksek kaliteli aday görsel URL'lerini
     öncelik sırasıyla toplar (maksimum `azami` adet).
     """
+    from urllib.parse import urljoin
+
     # İstenmeyen görsel kalıpları (avatar, logo, sayaç, banner reklam, küçük thumbnail, ilan formları)
     YASAK_DESENLER = (
         "avatar", "author", "yazar", "logo", "banner_ad", "pixel",
@@ -279,14 +281,23 @@ def _corbadan_gorsel_adaylari(
         if not u or not isinstance(u, str):
             return False
         u_low = u.lower().strip()
+        if u_low.startswith(("data:", "javascript:", "mailto:", "about:")):
+            return False
         if any(p in u_low for p in YASAK_DESENLER):
             return False
-        return u_low.startswith("http://") or u_low.startswith("https://") or u_low.startswith("//")
+        return (
+            u_low.startswith("http://")
+            or u_low.startswith("https://")
+            or u_low.startswith("//")
+            or u_low.startswith("/")
+        )
 
     def _temiz_url(u: str) -> str:
         u = u.strip()
         if u.startswith("//"):
             u = "https:" + u
+        elif u.startswith("/") and link:
+            u = urljoin(link, u)
         # DH cache-v2 wrapper'ını çöz ve tam boy orijinal galeri görseline ulaş
         if "donanimhaber.com" in u and "path=" in u:
             m = re.search(r"path=(https?://[^\&]+)", u)
@@ -296,9 +307,6 @@ def _corbadan_gorsel_adaylari(
         # Anadolu Ajansı (AA) thumbs_ öneklerini kaldırarak ham 5K/4K görsele ulaş
         if "aa.com.tr" in u and "thumbs_" in u:
             u = re.sub(r"thumbs_[a-z0-9_]+_", "", u)
-        # NTV / Milliyet / Hürriyet / Sözcü / Habertürk küçültme parametrelerini kaldır
-        if any(d in u for d in ("ntv.com.tr", "hurriyet.com.tr", "milliyet.com.tr", "sozcu.com.tr", "haberturk.com")) and "?" in u:
-            u = u.split("?")[0]
         # TRT boyut kalıplarını temizle / 1920x1080'e yükselt
         if "trt.com.tr" in u or "trthaber" in u:
             u = re.sub(r"_(?:640x360|800x450|1280x720)", "_1920x1080", u)
@@ -306,7 +314,57 @@ def _corbadan_gorsel_adaylari(
         u = re.sub(r"-\d{3,4}x\d{3,4}(\.[a-zA-Z]{3,4})$", r"\1", u)
         return u
 
+    def _en_buyuk_srcset(srcset_deger: str) -> str | None:
+        """srcset içinden genişlik tanımlayıcısına göre en yüksek çözünürlüklü URL'yi seçer."""
+        en_iyi_u, en_iyi_skor = None, -1
+        for parca in (srcset_deger or "").split(","):
+            parca = parca.strip()
+            if not parca:
+                continue
+            bolum = parca.split()
+            aday_u = bolum[0]
+            if not _gecerli_url_mi(aday_u):
+                continue
+            skor = 0
+            if len(bolum) > 1:
+                m_w = re.match(r"(\d+)[wx]", bolum[1].lower())
+                if m_w:
+                    skor = int(m_w.group(1))
+            if skor > en_iyi_skor:
+                en_iyi_skor = skor
+                en_iyi_u = aday_u
+        return en_iyi_u
+
+    def _img_aday_urls(img_el) -> list[str]:
+        """Tek <img> veya sarmalayıcı <picture> öğesinden olası kaliteli URL'leri öncelikle alır."""
+        adaylar_raw: list[str] = []
+        if img_el.parent and getattr(img_el.parent, "name", "") == "picture":
+            for src_el in img_el.parent.find_all("source"):
+                ss = src_el.get("srcset") or src_el.get("data-srcset") or ""
+                en_buyuk = _en_buyuk_srcset(ss)
+                if en_buyuk:
+                    adaylar_raw.append(en_buyuk)
+        for attr in ("data-srcset", "srcset"):
+            val = img_el.get(attr)
+            if val:
+                en_buyuk = _en_buyuk_srcset(val)
+                if en_buyuk:
+                    adaylar_raw.append(en_buyuk)
+        for attr in ("data-lazy-src", "data-src", "data-original", "data-url", "src"):
+            val = img_el.get(attr)
+            if val and _gecerli_url_mi(val):
+                adaylar_raw.append(val)
+        return adaylar_raw
+
     def _ilgili_blokta_mi(el) -> bool:
+        # Başka bir habere giden link kartı (<a href="/haber-x"><figure><img></figure></a>) ise reddet;
+        # galeri büyütme linkleri (<a href=".../resim.jpg">) serbest kalır.
+        a_ebeveyn = el.find_parent("a")
+        if a_ebeveyn is not None:
+            href = (a_ebeveyn.get("href") or "").strip().lower()
+            if href and not href.startswith("#") and not re.search(r"\.(?:jpe?g|png|webp)(?:$|\?)", href):
+                return True
+
         ebeveyn = el.parent
         derinlik = 0
         while ebeveyn is not None and derinlik < 7:
@@ -346,15 +404,15 @@ def _corbadan_gorsel_adaylari(
         for img_el in corba.find_all("img"):
             if _ilgili_blokta_mi(img_el):
                 continue
-            src = img_el.get("src") or img_el.get("data-src") or ""
-            if "galeri" in src and _ekle(src):
-                return sonuc
+            for src in _img_aday_urls(img_el):
+                if "galeri" in src and _ekle(src):
+                    return sonuc
         for img_el in corba.find_all("img"):
             if _ilgili_blokta_mi(img_el):
                 continue
-            src = img_el.get("src") or img_el.get("data-src") or ""
-            if "/src/" in src and _ekle(src):
-                return sonuc
+            for src in _img_aday_urls(img_el):
+                if "/src/" in src and _ekle(src):
+                    return sonuc
 
     # 1. JSON-LD Yapılandırılmış Veri (Article / NewsArticle görselleri)
     for script in corba.find_all("script", attrs={"type": "application/ld+json"}):
@@ -397,27 +455,28 @@ def _corbadan_gorsel_adaylari(
                 if _ekle(u):
                     return sonuc
 
-    # 2. Makale İçi Orijinal Basın Görselleri (ana gövde, ilgili haber kartları hariç)
-    for secici in (
-        "article figure img", ".news-detail-image img", "main figure img",
-        ".featured-image img", ".post-thumbnail img", "figure.wp-block-image img",
-        ".entry-content figure img", ".article-body figure img",
-        "article .article-content img", ".news-content img", "article img",
-    ):
-        for img_el in corba.select(secici):
-            if _ilgili_blokta_mi(img_el):
-                continue
-            src = img_el.get("src") or img_el.get("data-src") or img_el.get("data-original")
-            if _ekle(src):
-                return sonuc
-
-    # 3. Meta Etiketleri (OpenGraph, Twitter kartı)
+    # 2. Meta Etiketleri (OpenGraph, Twitter kartı — yayıncının asıl haber görseli)
     for ozellik in ("og:image:secure_url", "og:image", "twitter:image", "twitter:image:src", "thumbnail"):
         etiket = (corba.find("meta", property=ozellik)
                   or corba.find("meta", attrs={"name": ozellik})
                   or corba.find("meta", attrs={"itemprop": "image"}))
         if etiket and etiket.get("content") and _ekle(etiket["content"]):
             return sonuc
+
+    # 3. Makale İçi Orijinal Basın Görselleri (ana gövde, ilgili haber kartları hariç)
+    for secici in (
+        "article .article-content img", ".news-content img",
+        ".entry-content figure img", ".article-body figure img",
+        ".news-detail-image img", ".featured-image img",
+        ".post-thumbnail img", "figure.wp-block-image img",
+        "article figure img",
+    ):
+        for img_el in corba.select(secici):
+            if _ilgili_blokta_mi(img_el):
+                continue
+            for src in _img_aday_urls(img_el):
+                if _ekle(src):
+                    return sonuc
 
     return sonuc
 

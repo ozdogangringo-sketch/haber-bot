@@ -128,6 +128,13 @@ def _gorseli_indir(url: str, g: dict):
             cevap = _indir_tekrarli(u)
             if cevap is None:
                 continue
+            ct = (getattr(cevap, "headers", None) or {}).get("Content-Type", "")
+            if isinstance(ct, str) and "text/html" in ct.lower():
+                log.debug("HTML sayfası görsel yerine geldi, atlanıyor: %s", u)
+                continue
+            if len(cevap.content) > 25 * 1024 * 1024:
+                log.info("Aşırı büyük görsel atlandı (%.1f MB): %s", len(cevap.content) / (1024 * 1024), u)
+                continue
             ham_boyut_kb = len(cevap.content) / 1024
             foto = Image.open(io.BytesIO(cevap.content))
             foto = ImageOps.exif_transpose(foto)
@@ -143,6 +150,8 @@ def _gorseli_indir(url: str, g: dict):
             if alan > en_buyuk_alan:
                 en_iyi_foto = gorsel_kalite.kristal_netlestir(foto.convert("RGB"))
                 en_buyuk_alan = alan
+            if foto.width >= 1920:
+                break
         except Exception as e:
             log.debug("görsel adayı indirilemedi %s: %s", u, e)
             continue
@@ -395,7 +404,8 @@ def canli_kardes_linkler(baslik: str, haric_link: str = "", azami: int = 5) -> l
                     "ntv.com.tr", "milliyet.com.tr", "cumhuriyet.com.tr", "turkiyegazetesi.com.tr",
                     "ekonomim.com", "birgun.net", "ekoturk.com", "takvim.com.tr", "dunya.com",
                     "sabah.com.tr", "cnnturk.com", "t24.com.tr", "gazeteduvar.com.tr", "bbc.com/turkce",
-                    "haberler.com", "ensonhaber.com", "medyafaresi.com", "yenicaggazetesi.com.tr"
+                    "haberler.com", "ensonhaber.com", "medyafaresi.com", "yenicaggazetesi.com.tr",
+                    "shiftdelete.net", "webtekno.com", "donanimhaber.com", "bloomberght.com", "cnbce.com",
                 ]):
                     bulunanlar.append(href)
                     if len(bulunanlar) >= azami:
@@ -589,7 +599,9 @@ def _haber_gorseli_alternatifi(haber, g, con, sira: int, ayarlar: dict | None = 
 
 def _odak_kaydet_otomatik(haber, odak_x: int | None, con=None) -> None:
     """Kullanıcı elle odak belirlemediyse AI Foto Editörü'nün tespit ettiği odağı uygular."""
-    if odak_x is None or (isinstance(haber, dict) and haber.get("_manuel_odak")):
+    if odak_x is None:
+        return
+    if (isinstance(haber, dict) and haber.get("_manuel_odak")) or str(_alan(haber, "odak_kilitli")) == "1":
         return
     try:
         temiz = max(0, min(100, int(odak_x)))
@@ -597,7 +609,7 @@ def _odak_kaydet_otomatik(haber, odak_x: int | None, con=None) -> None:
         return
     if isinstance(haber, dict):
         haber["odak_x_yuzde"] = temiz
-    _odak_db_kaydet(con, haber)
+    _odak_db_kaydet(con, haber, odak_x=temiz)
 
 
 def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None):
@@ -654,37 +666,37 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
     birincil_secim = None
     birincil_yedek = None
     if birincil_havuz:
-        secim = gorsel_denetim.en_iyi_gorseli_sec(
+        editor_karari = gorsel_denetim.en_iyi_gorseli_sec(
             birincil_havuz, baslik=baslik, konu=konu, baglam=baglam,
             ozne_tipi=ozne_tipi, kategori=kategori, ayarlar=ayarlar,
         )
-        if secim is None:
+        if editor_karari is None:
             # Vision API erişilemedi: güvenlik gereği fail-open — en büyük temiz birincil kareyi kullan
             en_iyi = max(birincil_havuz, key=lambda a: a["alan"])
             log.info("AI Foto Editörü yanıt vermedi (fail-open): %dx%d", en_iyi["foto"].width, en_iyi["foto"].height)
             return en_iyi["foto"], en_iyi["kaynak"]
 
-        birincil_secim = secim
-        secilen_id = secim.get("en_iyi_id", -1)
-        secilen_puan = int(secim.get("en_iyi_puan") or 0)
+        birincil_secim = editor_karari
+        secilen_id = editor_karari.get("en_iyi_id", -1)
+        secilen_puan = int(editor_karari.get("en_iyi_puan") or 0)
         if isinstance(secilen_id, int) and 0 <= secilen_id < len(birincil_havuz):
             secilen = birincil_havuz[secilen_id]
             if secilen_puan >= 7 and secilen["foto"].width >= 1200:
                 log.info(
                     "AI Foto Editörü seçti: birincil aday #%d (puan=%d/10, %dx%d, odak=%s%%) — %s",
                     secilen_id, secilen_puan, secilen["foto"].width, secilen["foto"].height,
-                    secim.get("odak_x_yuzde", 50), (secim.get("sebep") or "")[:80],
+                    editor_karari.get("odak_x_yuzde", 50), (editor_karari.get("sebep") or "")[:80],
                 )
-                _odak_kaydet_otomatik(haber, secim.get("odak_x_yuzde"), con=con)
+                _odak_kaydet_otomatik(haber, editor_karari.get("odak_x_yuzde"), con=con)
                 return secilen["foto"], secilen["kaynak"]
             if secilen_puan >= 6:
-                birincil_yedek = (secilen, secilen_puan, secim.get("odak_x_yuzde"))
+                birincil_yedek = (secilen, secilen_puan, editor_karari.get("odak_x_yuzde"))
 
         # Birincil kare zayıf (<7), düşük çözünürlüklü (<1200) veya elendi (-1):
         # banner olmayan ve konuya uygun birincil adayları tut, kardeş havuzuyla yarıştır
         degs = {
             d.get("id"): d
-            for d in (secim.get("degerlendirmeler") or [])
+            for d in (editor_karari.get("degerlendirmeler") or [])
             if isinstance(d, dict) and isinstance(d.get("id"), int)
         }
         for idx, aday in enumerate(birincil_havuz):
@@ -696,10 +708,11 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
             secilen_id, secilen_puan,
         )
 
-    # 2. Aşama: Kardeş haberlerden taze adaylar topla ve kalan temiz adaylarla birlikte seç
+    # 2. Aşama: Kardeş haberlerden (önce DB, hiç bulunamazsa canlı web) taze adaylar topla
     birlesik_havuz: list[dict] = list(hayatta_kalan_birincil)
     kardes_aday_sayisi = 0
-    for link in kardes_linkler(con, haber):
+    kardesler = list(kardes_linkler(con, haber))
+    for link in kardesler:
         if len(birlesik_havuz) >= 6:
             break
         try:
@@ -713,6 +726,24 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
             kardes_aday_sayisi += len(eklenecek)
         except Exception as e:                        # noqa: BLE001
             log.debug("kardeş görseli alınamadı: %s", e)
+
+    # Birincil başarısız/eksik ve DB kardeşlerinden aday çıkmadıysa canlı Türk basını araması yap
+    if kardes_aday_sayisi == 0 and (birincil_secim is None or birincil_secim.get("en_iyi_id", -1) == -1):
+        haric = _alan(haber, "link")
+        for link in canli_kardes_linkler(baslik, haric_link=haric, azami=3):
+            if link in kardesler or len(birlesik_havuz) >= 6:
+                continue
+            try:
+                k_kaynak = _kaynak_adi(con, link)
+                k_adaylar = _linkten_gorsel_adaylari(
+                    link, k_kaynak, g,
+                    gorulen_imzalar=gorulen_imzalar, azami_indir=2,
+                )
+                eklenecek = k_adaylar[: max(1, 6 - len(birlesik_havuz))]
+                birlesik_havuz.extend(eklenecek)
+                kardes_aday_sayisi += len(eklenecek)
+            except Exception as e:                    # noqa: BLE001
+                log.debug("canlı kardeş görseli alınamadı: %s", e)
 
     # Kardeşlerden yeni görsel gelmediyse 2. Gemini çağrısı yapma; 1. aşamadaki geçerli yedeği dön
     if kardes_aday_sayisi == 0:
@@ -839,12 +870,15 @@ def _odak_x_al(haber) -> int:
     return 50
 
 
-def _odak_db_kaydet(con, haber) -> None:
+def _odak_db_kaydet(con, haber, odak_x: int | None = None) -> None:
     """Tespit edilen veya ayarlanan odak_x_yuzde değerini veritabanına kaydeder."""
-    if con and _alan(haber, "id") and isinstance(haber, dict) and haber.get("odak_x_yuzde") is not None:
+    haber_id = _alan(haber, "id")
+    if odak_x is None and isinstance(haber, dict):
+        odak_x = haber.get("odak_x_yuzde")
+    if con and haber_id and odak_x is not None:
         try:
             con.execute("UPDATE haberler SET odak_x_yuzde = ? WHERE id = ?",
-                        (int(haber["odak_x_yuzde"]), _alan(haber, "id")))
+                        (int(odak_x), haber_id))
             con.commit()
         except Exception as e:                        # noqa: BLE001
             log.debug("odak_x_yuzde DB kaydı atlandı: %s", e)
@@ -878,6 +912,8 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                                  düğmesinde haber görseli yerine farklı
                                  kaynak denemek için
     """
+    if not isinstance(haber, dict) and hasattr(haber, "keys"):
+        haber = {k: haber[k] for k in haber.keys()}
     g = ayarlar["gorsel"]
     genislik, yukseklik = g["genislik"], g["yukseklik"]
     odak_x = _odak_x_al(haber)
@@ -1254,6 +1290,8 @@ def slayt_uret(haber, ayarlar: dict,
     """
     Tek bir haberin slaytını üretip diske yazar.
     """
+    if not isinstance(haber, dict) and hasattr(haber, "keys"):
+        haber = {k: haber[k] for k in haber.keys()}
     g = ayarlar["gorsel"]
     make_image.CIKTI_KLASORU.mkdir(parents=True, exist_ok=True)
 
@@ -1429,6 +1467,8 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
     Instagram carousel en az 2 görsel istediği için 2 zaten alt sınır.
     İşbölümü bilinçli: birincisi akışta durdurur, ikincisi haberi anlatır.
     """
+    if not isinstance(haber, dict) and hasattr(haber, "keys"):
+        haber = {k: haber[k] for k in haber.keys()}
     g = ayarlar["gorsel"]
     make_image.CIKTI_KLASORU.mkdir(parents=True, exist_ok=True)
 

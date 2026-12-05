@@ -294,6 +294,7 @@ EK_KOLONLAR = {
     "metrik_zamani": "TEXT",
     # --- Yatay Odak / Kadraj Konumu (0=sol, 50=orta, 100=sağ) ---
     "odak_x_yuzde": "INTEGER DEFAULT 50",
+    "odak_kilitli": "INTEGER DEFAULT 0",
     # --- Dinamik Özel Detay Slaytı Şablonları (src/sablonlar/) ---
     "detay_sablonu": "TEXT DEFAULT 'standart'",
     "sablon_verisi": "TEXT",

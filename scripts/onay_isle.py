@@ -1852,8 +1852,11 @@ def foto_orijinal_islemi(con, ayarlar: dict, haberler: list, mesaj_id: int) -> i
 
     h = haberler[0]
 
-    # gorsel_deneme'yi sıfırla — sıradaki "Başka Fotoğraf" yine sıfırdan başlasın
-    con.execute("UPDATE haberler SET gorsel_deneme = 0 WHERE id = ?", (h["id"],))
+    # gorsel_deneme'yi ve manuel odak kilidini sıfırla — yeni görselin odağı yeniden tespit edilebilsin
+    try:
+        con.execute("UPDATE haberler SET gorsel_deneme = 0, odak_kilitli = 0, odak_x_yuzde = 50 WHERE id = ?", (h["id"],))
+    except Exception:
+        con.execute("UPDATE haberler SET gorsel_deneme = 0 WHERE id = ?", (h["id"],))
     con.commit()
 
     telegram_bot.mesaj_gonder(
@@ -1901,10 +1904,15 @@ def foto_odak_islemi(con, ayarlar: dict, haberler: list, mesaj_id: int, odak_yuz
     h = dict(haberler[0])
     odak_etiket = "Sola (%20)" if odak_yuzde <= 30 else ("Sağa (%80)" if odak_yuzde >= 70 else "Merkeze (%50)")
 
-    # 1. DB ve nesne üzerinde odak_x_yuzde güncelle
+    # 1. DB ve nesne üzerinde odak_kilitli + odak_x_yuzde güncelle
+    try:
+        con.execute("UPDATE haberler SET odak_kilitli = 1 WHERE id = ?", (h["id"],))
+    except Exception:
+        pass
     con.execute("UPDATE haberler SET odak_x_yuzde = ? WHERE id = ?", (odak_yuzde, h["id"]))
     con.commit()
     h["odak_x_yuzde"] = odak_yuzde
+    h["odak_kilitli"] = 1
     h["_manuel_odak"] = True
     if isinstance(haberler[0], dict):
         haberler[0]["odak_x_yuzde"] = odak_yuzde
@@ -2061,6 +2069,10 @@ def foto_degistir_islemi(con, ayarlar: dict, haberler: list, mesaj_id: int, basa
             (json.dumps(adaylar, ensure_ascii=False),
              max(son_denenen_ofset, adaylar[-1]["deneme"]), h["id"]),
         )
+        try:
+            con.execute("UPDATE haberler SET odak_kilitli = 0 WHERE id = ?", (h["id"],))
+        except Exception:
+            pass
         con.commit()
 
         if len(adaylar) == 1:

@@ -153,8 +153,10 @@ BEKLENEN ANA ÖZNE / KONU: {konu}
 GÜNCEL BAĞLAM: {baglam}
 
 ADAYLARI DEĞERLENDİRME VE ELEME KURALLARI:
-1) YAZILI BANNER / KAPAK AFİŞİ KESİN YASAK (yazili_banner_mi=true, puan=1..2):
-   - Üzerine haber sitesi veya YouTube kapak metni, kırmızı/renkli manşet kutusu, dev site logosu, TV alt bandı (chyron) sonradan basılmış görselleri REDDET. (Gerçek dünyadaki araç plakası, tabela veya forma sponsoru sorun değildir.)
+1) YAZILI BANNER / FİLİGRAN / EKRAN GÖRÜNTÜSÜ KESİN YASAK (yazili_banner_mi=true, puan=1..2):
+   - Üzerine haber sitesi veya YouTube kapak metni, kırmızı/renkli manşet kutusu, dev site logosu, TV alt bandı (chyron) sonradan basılmış görselleri REDDET.
+   - Getty Images / Shutterstock / iStock / Alamy çapraz filigranlarını, tweet/Instagram telefon ekran görüntülerini, video play ▶ ikonlu kareleri ve çoklu bölünmüş kolajları REDDET.
+   - ⚠️ İSTİSNA: Anadolu Ajansı (AA), TRT, İHA, DHA gibi ajansların yalnızca köşedeki küçük logosu/filigranı sorun DEĞİLDİR (gerçek basın karesi olarak kabul edilir; yalnızca dev metin banner'ları yasaktır).
 
 2) ÜRÜN / OTOMOBİL / ANA ÖZNE TAM KADRAJ KURALI (detay_kirpinti_mi):
    - Özne tipi "urun" ise veya haber bir otomobil, uçak, cihaz, tesis hakkındaysa: ürünün/aracın KENDİSİNİ dışarıdan veya stüdyodan net ve bütün gösteren kareye YÜKSEK PUAN (8-10) ver.
@@ -162,11 +164,11 @@ ADAYLARI DEĞERLENDİRME VE ELEME KURALLARI:
    - Kişi haberlerinde yüzün net göründüğü temiz portreye yüksek puan ver; olay haberlerinde olayı en geniş ve anlaşılır yansıtan kareyi seç.
 
 3) KONU, BRANŞ VE GÜNCEL BAĞLAM UYUMU (konu_uygun_mu):
-   - Konuyla ilgisiz stok, ekran görüntüsü, belge taraması, çok parçalı kolaj, aşırı bulanık kare veya yanlış spor branşı/forması (ör. A Milli haberinde Ampute/Kadın takımı ya da güncel bağlamla çelişen eski kulüp forması) varsa konu_uygun_mu=false ve puan=1 ver.
+   - Konuyla ilgisiz stok, belge taraması, aşırı bulanık kare, düz zemin üstünde sadece şirket logosu (gerçek fotoğraf varken) veya yanlış spor branşı/forması (ör. A Milli haberinde Ampute/Kadın takımı ya da güncel bağlamla çelişen eski kulüp forması) varsa konu_uygun_mu=false ve puan=1 ver.
 
 4) KAZANAN SEÇİMİ (en_iyi_id):
    - Yalnızca yazili_banner_mi=false ve konu_uygun_mu=true olan adaylardan en yüksek puanlı (>=6) olanı seç. detay_kirpinti_mi=false olan uygun bir kare varsa DAİMA onu tercih et.
-   - HİÇBİR aday uygun değilse (hepsi yazılı banner, alakasız veya yetersiz kırıntı ise) en_iyi_id=-1 ve en_iyi_puan=0 ver.
+   - HİÇBİR aday uygun değilse (hepsi yazılı banner, alakasız, filigranlı veya puan<6 ise) en_iyi_id=-1 ve en_iyi_puan=0 ver.
 
 5) odak_x_yuzde:
    - Kazanan fotoğraftaki ana öznenin/aracın/kişinin yatay merkezini 0..100 tamsayı ver (0=en sol, 50=tam orta, 100=en sağ). Genel manzara/kalabalık/en_iyi_id=-1 ise 50 ver."""
@@ -183,8 +185,14 @@ def _anahtarlar() -> list[str]:
 
 
 def _kucult(foto: Image.Image) -> bytes:
-    """Fotoğrafı JPEG bayta çevirir, uzun kenarı AZAMI_KENAR'a indirir."""
-    kopya = foto.convert("RGB")
+    """Fotoğrafı her PIL modundan (RGBA/P/CMYK/LA) güvenle RGB JPEG baytına çevirir."""
+    if foto.mode in ("RGBA", "LA") or (foto.mode == "P" and "transparency" in foto.info):
+        rgba = foto.convert("RGBA")
+        zemin = Image.new("RGB", rgba.size, (22, 18, 46))
+        zemin.paste(rgba, mask=rgba.split()[3])
+        kopya = zemin
+    else:
+        kopya = foto.convert("RGB")
     if max(kopya.size) > AZAMI_KENAR:
         oran = AZAMI_KENAR / max(kopya.size)
         kopya = kopya.resize(
@@ -266,7 +274,7 @@ def gorseli_denetle(foto: Image.Image, baslik: str, konu: str = "",
 
     g = (ayarlar or {}).get("gemini", {}) or {}
     modeller = [m for m in dict.fromkeys([g.get("model", "gemini-3.8-flash"), g.get("yedek_model")]) if m]
-    zaman_asimi = g.get("zaman_asimi", 90)
+    zaman_asimi = min(25, int(g.get("zaman_asimi", 90) or 25))
 
     try:
         veri = base64.b64encode(_kucult(foto)).decode("ascii")
@@ -312,7 +320,7 @@ def en_iyi_gorseli_sec(
 
     g = (ayarlar or {}).get("gemini", {}) or {}
     modeller = [m for m in dict.fromkeys([g.get("model", "gemini-3.8-flash"), g.get("yedek_model")]) if m]
-    zaman_asimi = g.get("zaman_asimi", 90)
+    zaman_asimi = min(25, int(g.get("zaman_asimi", 90) or 25))
 
     parts: list[dict] = []
     gecerli_idler: list[int] = []
@@ -353,16 +361,23 @@ def en_iyi_gorseli_sec(
     if not isinstance(sonuc, dict):
         return None
 
-    # Çelişkiye karşı deterministik son doğrulama: banner / uygunsuz aday asla kazanamaz
-    degerlendirmeler = {
-        d.get("id"): d
-        for d in (sonuc.get("degerlendirmeler") or [])
-        if isinstance(d, dict) and isinstance(d.get("id"), int)
-    }
+    # Çelişkiye ve düşük puana karşı deterministik son doğrulama
+    degerlendirmeler: dict[int, dict] = {}
+    for d in (sonuc.get("degerlendirmeler") or []):
+        if not isinstance(d, dict) or not isinstance(d.get("id"), int):
+            continue
+        d_id = d["id"]
+        if d_id in degerlendirmeler:
+            # Aynı id tekrar geldiyse daha katı eleme bayraklarını koru
+            eski = degerlendirmeler[d_id]
+            if eski.get("yazili_banner_mi") or not eski.get("konu_uygun_mu", True):
+                continue
+        degerlendirmeler[d_id] = d
+
     secilen_id = sonuc.get("en_iyi_id")
-    if secilen_id in degerlendirmeler:
+    if isinstance(secilen_id, int) and secilen_id in degerlendirmeler:
         d_sec = degerlendirmeler[secilen_id]
-        # Eğer tam kadraj (detay olmayan) uygun bir aday varsa, modelin seçtiği kırıntıyı ez
+        sec_puan = int(d_sec.get("puan") or sonuc.get("en_iyi_puan") or 0)
         daha_temiz_var = any(
             d_id in gecerli_idler
             and not d.get("yazili_banner_mi")
@@ -374,8 +389,12 @@ def en_iyi_gorseli_sec(
         if (
             d_sec.get("yazili_banner_mi")
             or not d_sec.get("konu_uygun_mu", True)
+            or sec_puan < 6
             or (d_sec.get("detay_kirpinti_mi") and daha_temiz_var)
         ):
+            secilen_id = -1
+    elif isinstance(secilen_id, int) and secilen_id in gecerli_idler:
+        if int(sonuc.get("en_iyi_puan") or 0) < 6:
             secilen_id = -1
 
     if secilen_id not in gecerli_idler:
@@ -396,6 +415,10 @@ def en_iyi_gorseli_sec(
         else:
             sonuc["en_iyi_id"] = -1
             sonuc["en_iyi_puan"] = 0
+    else:
+        sonuc["en_iyi_id"] = secilen_id
+        if secilen_id in degerlendirmeler:
+            sonuc["en_iyi_puan"] = int(degerlendirmeler[secilen_id].get("puan") or sonuc.get("en_iyi_puan") or 0)
 
     odak = sonuc.get("odak_x_yuzde")
     sonuc["odak_x_yuzde"] = max(0, min(100, int(odak))) if isinstance(odak, (int, float)) else 50
@@ -445,7 +468,7 @@ def gorsel_guvenligi_denetle(foto: Image.Image, baslik: str,
 
     g = (ayarlar or {}).get("gemini", {}) or {}
     modeller = [m for m in dict.fromkeys([g.get("model", "gemini-3.8-flash"), g.get("yedek_model")]) if m]
-    zaman_asimi = g.get("zaman_asimi", 90)
+    zaman_asimi = min(25, int(g.get("zaman_asimi", 90) or 25))
 
     try:
         veri = base64.b64encode(_kucult(foto)).decode("ascii")
