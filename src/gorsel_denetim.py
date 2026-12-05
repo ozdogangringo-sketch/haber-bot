@@ -99,7 +99,77 @@ Sırayla cevapla:
 
 4) sebep: Kararını tek kısa cümleyle açıkla.
 
-5) odak_x_yuzde: Fotoğraftaki ana öznenin (haberde geçen kişi, ana nesne veya odak noktasının) yatay eksendeki konumunu 0 ile 100 arasında bir yüzde tamsayısı olarak belirt (0 = en solda, 50 = tam ortada, 100 = en sağda). Eğer birden fazla kişi/özne varsa veya genel bir manzara/bina/harita/grafik ise 50 ver."""
+5) odak_x_yuzde: Fotoğraftaki ana öznenin (haberde geçen kişi, ana nesne veya odak noktasının) yatay eksendeki konumunu 0 ile 100 arasında bir yüzde tamsayısı olarak belirt (0 = en solda, 50 = tam ortada, 100 = en sağda). Eğer birden fazla kişi/özne varsa veya genel bir manzara/bina/harita/grafik ise 50 ver.
+
+⚠️ YAZILI BANNER / YAKIN DETAY UYARISI: Fotoğrafın üzerinde sonradan basılmış haber sitesi manşet kutusu/kırmızı banner yazısı varsa veya ürün/otomobil haberinde aracın kendisi yerine yalnızca bagaj file/düğme/aksesuar detayı görünüyorsa konuyu_gosteriyor_mu=false ver."""
+
+
+CEVAP_SEMASI_EDITOR = {
+    "type": "object",
+    "properties": {
+        "degerlendirmeler": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "kisa_tarif": {"type": "string"},
+                    "yazili_banner_mi": {"type": "boolean"},
+                    "detay_kirpinti_mi": {"type": "boolean"},
+                    "konu_uygun_mu": {"type": "boolean"},
+                    "puan": {"type": "integer"},
+                },
+                "required": [
+                    "id",
+                    "kisa_tarif",
+                    "yazili_banner_mi",
+                    "detay_kirpinti_mi",
+                    "konu_uygun_mu",
+                    "puan",
+                ],
+            },
+        },
+        "en_iyi_id": {"type": "integer"},
+        "en_iyi_puan": {"type": "integer"},
+        "odak_x_yuzde": {"type": "integer"},
+        "sebep": {"type": "string"},
+    },
+    "required": [
+        "degerlendirmeler",
+        "en_iyi_id",
+        "en_iyi_puan",
+        "odak_x_yuzde",
+        "sebep",
+    ],
+}
+
+FOTO_EDITORU_ISTEM = """Sen Daily Brief haber ajansının Kıdemli FOTO EDİTÖRÜSÜN.
+Aşağıdaki {aday_sayisi} fotoğraf adayını (0'dan {son_id}'e kadar) YAN YANA inceleyip bu haberin kapak slaytı için EN İYİ, en temiz ve haberi doğrudan anlatan TEK fotoğrafı seçeceksin.
+
+HABER BAŞLIĞI: {baslik}
+KATEGORİ: {kategori}
+ÖZNE TİPİ: {ozne_tipi}
+BEKLENEN ANA ÖZNE / KONU: {konu}
+GÜNCEL BAĞLAM: {baglam}
+
+ADAYLARI DEĞERLENDİRME VE ELEME KURALLARI:
+1) YAZILI BANNER / KAPAK AFİŞİ KESİN YASAK (yazili_banner_mi=true, puan=1..2):
+   - Üzerine haber sitesi veya YouTube kapak metni, kırmızı/renkli manşet kutusu, dev site logosu, TV alt bandı (chyron) sonradan basılmış görselleri REDDET. (Gerçek dünyadaki araç plakası, tabela veya forma sponsoru sorun değildir.)
+
+2) ÜRÜN / OTOMOBİL / ANA ÖZNE TAM KADRAJ KURALI (detay_kirpinti_mi):
+   - Özne tipi "urun" ise veya haber bir otomobil, uçak, cihaz, tesis hakkındaysa: ürünün/aracın KENDİSİNİ dışarıdan veya stüdyodan net ve bütün gösteren kareye YÜKSEK PUAN (8-10) ver.
+   - Buna karşılık yalnızca bagaj içi, file, düğme, vites, far köşesi, kabin aksesuarı veya belirsiz yakın çekim gösteren kareleri detay_kirpinti_mi=true işaretle ve puan<=4 ver.
+   - Kişi haberlerinde yüzün net göründüğü temiz portreye yüksek puan ver; olay haberlerinde olayı en geniş ve anlaşılır yansıtan kareyi seç.
+
+3) KONU, BRANŞ VE GÜNCEL BAĞLAM UYUMU (konu_uygun_mu):
+   - Konuyla ilgisiz stok, ekran görüntüsü, belge taraması, çok parçalı kolaj, aşırı bulanık kare veya yanlış spor branşı/forması (ör. A Milli haberinde Ampute/Kadın takımı ya da güncel bağlamla çelişen eski kulüp forması) varsa konu_uygun_mu=false ve puan=1 ver.
+
+4) KAZANAN SEÇİMİ (en_iyi_id):
+   - Yalnızca yazili_banner_mi=false ve konu_uygun_mu=true olan adaylardan en yüksek puanlı (>=6) olanı seç. detay_kirpinti_mi=false olan uygun bir kare varsa DAİMA onu tercih et.
+   - HİÇBİR aday uygun değilse (hepsi yazılı banner, alakasız veya yetersiz kırıntı ise) en_iyi_id=-1 ve en_iyi_puan=0 ver.
+
+5) odak_x_yuzde:
+   - Kazanan fotoğraftaki ana öznenin/aracın/kişinin yatay merkezini 0..100 tamsayı ver (0=en sol, 50=tam orta, 100=en sağ). Genel manzara/kalabalık/en_iyi_id=-1 ise 50 ver."""
 
 
 def _anahtarlar() -> list[str]:
@@ -126,6 +196,57 @@ def _kucult(foto: Image.Image) -> bytes:
     return tampon.getvalue()
 
 
+def _gemini_json_cagir(
+    parts: list[dict],
+    sema: dict,
+    modeller: list[str],
+    anahtarlar: list[str],
+    zaman_asimi: int = 90,
+    temperature: float = 0.1,
+    etiket: str = "görsel denetimi",
+) -> tuple[dict | None, str]:
+    """Ortak Gemini Vision JSON çağrı yardımcısı; model ve anahtar yedeklemesini uygular."""
+    govde = {
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "responseSchema": sema,
+            "temperature": temperature,
+        },
+    }
+    son_hata = "yanıt alınamadı"
+    for model in modeller:
+        for anahtar in anahtarlar:
+            try:
+                cevap = requests.post(
+                    UC_NOKTA.format(model=model),
+                    headers={"x-goog-api-key": anahtar},
+                    json=govde, timeout=zaman_asimi,
+                )
+            except requests.RequestException as e:
+                log.warning("%s ağ hatası (%s): %s", etiket, model, e)
+                son_hata = f"ağ hatası ({type(e).__name__})"
+                continue
+            if cevap.status_code == 200:
+                try:
+                    ham = cevap.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    return json.loads(ham), ""
+                except Exception as e:                # noqa: BLE001
+                    log.warning("%s cevabı çözülemedi: %s", etiket, e)
+                    return None, f"cevap çözülemedi: {e}"
+            son_hata = f"HTTP {cevap.status_code}"
+            if cevap.status_code == 429:
+                log.info("%s kota doldu (%s), sonraki anahtar/model deneniyor", etiket, model)
+                continue
+            if cevap.status_code in (500, 502, 503, 504):
+                log.warning("%s geçici sunucu hatası (HTTP %s), tekrar deneniyor", etiket, cevap.status_code)
+                time.sleep(1)
+                continue
+            log.warning("%s HTTP %s: %s", etiket, cevap.status_code, cevap.text[:160])
+            return None, son_hata
+    return None, son_hata
+
+
 def gorseli_denetle(foto: Image.Image, baslik: str, konu: str = "",
                     baglam: str = "", ayarlar: dict | None = None) -> dict | None:
     """
@@ -144,7 +265,7 @@ def gorseli_denetle(foto: Image.Image, baslik: str, konu: str = "",
         return None
 
     g = (ayarlar or {}).get("gemini", {}) or {}
-    model = g.get("model", "gemini-3.8-flash")
+    modeller = [m for m in dict.fromkeys([g.get("model", "gemini-3.8-flash"), g.get("yedek_model")]) if m]
     zaman_asimi = g.get("zaman_asimi", 90)
 
     try:
@@ -153,50 +274,132 @@ def gorseli_denetle(foto: Image.Image, baslik: str, konu: str = "",
         log.warning("görsel denetim için küçültülemedi: %s", e)
         return None
 
-    govde = {
-        "contents": [{"parts": [
-            {"inline_data": {"mime_type": "image/jpeg", "data": veri}},
-            {"text": ISTEM.format(baslik=baslik or "(yok)",
-                                  konu=konu or "(belirtilmemiş)",
-                                  baglam=baglam or "")},
-        ]}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": CEVAP_SEMASI,
-            # Denetim kararı KARARLI olmalı; aynı fotoğrafa her seferinde
-            # farklı cevap veren bir kapı, kapı değildir.
-            "temperature": 0.1,
-        },
-    }
+    parts = [
+        {"inline_data": {"mime_type": "image/jpeg", "data": veri}},
+        {"text": ISTEM.format(baslik=baslik or "(yok)",
+                              konu=konu or "(belirtilmemiş)",
+                              baglam=baglam or "")},
+    ]
+    sonuc, _ = _gemini_json_cagir(
+        parts, CEVAP_SEMASI, modeller, anahtarlar,
+        zaman_asimi=zaman_asimi, temperature=0.1, etiket="görsel denetimi",
+    )
+    return sonuc
 
-    for anahtar in anahtarlar:
-        try:
-            cevap = requests.post(
-                UC_NOKTA.format(model=model),
-                headers={"x-goog-api-key": anahtar},
-                json=govde, timeout=zaman_asimi,
-            )
-        except requests.RequestException as e:
-            log.warning("görsel denetimi ağ hatası: %s", e)
-            continue
-        if cevap.status_code == 200:
-            try:
-                ham = cevap.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return json.loads(ham)
-            except Exception as e:                    # noqa: BLE001
-                log.warning("görsel denetim cevabı çözülemedi: %s", e)
-                return None
-        if cevap.status_code == 429:
-            log.info("görsel denetimi kota doldu, sonraki anahtar deneniyor")
-            continue
-        if cevap.status_code in (500, 502, 503, 504):
-            log.warning("görsel denetimi geçici sunucu hatası (HTTP %s), sonraki anahtar deneniyor", cevap.status_code)
-            time.sleep(1)
-            continue
-        log.warning("görsel denetimi HTTP %s: %s",
-                    cevap.status_code, cevap.text[:160])
+
+def en_iyi_gorseli_sec(
+    adaylar: list[dict],
+    baslik: str,
+    konu: str = "",
+    baglam: str = "",
+    ozne_tipi: str = "",
+    kategori: str = "",
+    ayarlar: dict | None = None,
+) -> dict | None:
+    """
+    Birden fazla aday fotoğrafı TEK Gemini 3.8 Flash Vision çağrısında kıyaslayıp
+    yazılı banner / alakasız yakın çekim / bağlam uyumsuzluklarını eler ve en iyi
+    kapak karesini (`en_iyi_id`, `en_iyi_puan`, `odak_x_yuzde`, `degerlendirmeler`) döner.
+
+    API hatası / anahtar yokluğunda `None` döner (fail-open kararı çağırana bırakılır).
+    """
+    if not adaylar:
         return None
-    return None
+    anahtarlar = _anahtarlar()
+    if not anahtarlar:
+        log.warning("Gemini anahtarı yok, Foto Editörü atlanıyor")
+        return None
+
+    g = (ayarlar or {}).get("gemini", {}) or {}
+    modeller = [m for m in dict.fromkeys([g.get("model", "gemini-3.8-flash"), g.get("yedek_model")]) if m]
+    zaman_asimi = g.get("zaman_asimi", 90)
+
+    parts: list[dict] = []
+    gecerli_idler: list[int] = []
+    for idx, aday in enumerate(adaylar):
+        foto = aday.get("foto")
+        if foto is None:
+            continue
+        try:
+            veri = base64.b64encode(_kucult(foto)).decode("ascii")
+        except Exception as e:                        # noqa: BLE001
+            log.debug("Foto Editörü aday #%d küçültülemedi: %s", idx, e)
+            continue
+        kaynak = aday.get("kaynak") or "bilinmiyor"
+        cozunurluk = f"{foto.width}x{foto.height}"
+        parts.append({"text": f"[ADAY {idx} — Kaynak: {kaynak}, Boyut: {cozunurluk}]"})
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": veri}})
+        gecerli_idler.append(idx)
+
+    if not gecerli_idler:
+        return None
+
+    parts.append({
+        "text": FOTO_EDITORU_ISTEM.format(
+            aday_sayisi=len(gecerli_idler),
+            son_id=max(gecerli_idler),
+            baslik=baslik or "(yok)",
+            kategori=kategori or "(genel)",
+            ozne_tipi=ozne_tipi or "(belirtilmemiş)",
+            konu=konu or "(belirtilmemiş)",
+            baglam=baglam or "",
+        )
+    })
+
+    sonuc, _ = _gemini_json_cagir(
+        parts, CEVAP_SEMASI_EDITOR, modeller, anahtarlar,
+        zaman_asimi=zaman_asimi, temperature=0.1, etiket="AI Foto Editörü",
+    )
+    if not isinstance(sonuc, dict):
+        return None
+
+    # Çelişkiye karşı deterministik son doğrulama: banner / uygunsuz aday asla kazanamaz
+    degerlendirmeler = {
+        d.get("id"): d
+        for d in (sonuc.get("degerlendirmeler") or [])
+        if isinstance(d, dict) and isinstance(d.get("id"), int)
+    }
+    secilen_id = sonuc.get("en_iyi_id")
+    if secilen_id in degerlendirmeler:
+        d_sec = degerlendirmeler[secilen_id]
+        # Eğer tam kadraj (detay olmayan) uygun bir aday varsa, modelin seçtiği kırıntıyı ez
+        daha_temiz_var = any(
+            d_id in gecerli_idler
+            and not d.get("yazili_banner_mi")
+            and not d.get("detay_kirpinti_mi")
+            and d.get("konu_uygun_mu", True)
+            and int(d.get("puan") or 0) >= 6
+            for d_id, d in degerlendirmeler.items()
+        )
+        if (
+            d_sec.get("yazili_banner_mi")
+            or not d_sec.get("konu_uygun_mu", True)
+            or (d_sec.get("detay_kirpinti_mi") and daha_temiz_var)
+        ):
+            secilen_id = -1
+
+    if secilen_id not in gecerli_idler:
+        # Model çelişki yüzünden elediyse ya da geçersiz ID döndüyse kalan temiz en yüksek puanlıyı bul
+        temiz_adaylar = [
+            d for d_id, d in degerlendirmeler.items()
+            if d_id in gecerli_idler
+            and not d.get("yazili_banner_mi")
+            and d.get("konu_uygun_mu", True)
+            and int(d.get("puan") or 0) >= 6
+        ]
+        if temiz_adaylar:
+            temiz_adaylar.sort(
+                key=lambda d: (0 if not d.get("detay_kirpinti_mi") else 1, -int(d.get("puan") or 0))
+            )
+            sonuc["en_iyi_id"] = temiz_adaylar[0]["id"]
+            sonuc["en_iyi_puan"] = int(temiz_adaylar[0].get("puan") or 0)
+        else:
+            sonuc["en_iyi_id"] = -1
+            sonuc["en_iyi_puan"] = 0
+
+    odak = sonuc.get("odak_x_yuzde")
+    sonuc["odak_x_yuzde"] = max(0, min(100, int(odak))) if isinstance(odak, (int, float)) else 50
+    return sonuc
 
 
 CEVAP_SEMASI_GUVENLIK = {

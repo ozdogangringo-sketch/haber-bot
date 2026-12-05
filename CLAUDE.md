@@ -395,6 +395,16 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 5 ARALIK 2026 — AI FOTO EDİTÖRÜ (`gemini-3.8-flash`) & KATEGORİK SES BANKASI
+
+- **AI Foto Editörü (`src/fetch_article.py`, `src/gorsel_denetim.py`, `src/slaytlar.py`):**
+  * *Kök neden (Dacia Striker `#793463`):* `og_gorseli_cek` Donanım Haber'de kırmızı yazılı `og:image` banner'ını atlayıp kör `"-3.jpg"` kuralıyla galeri içindeki bagaj file detayını almış; `slaytlar._en_iyi_haber_gorseli` birincil `'haber'` fotoğrafını `1600px` üstü görünce Vision denetimi olmadan kabul etmişti.
+  * *Çözüm:* `haber_gorsel_adaylari_cek` yan kutuları (`aside`, `.related`, vb.) dışlayarak temiz galeri + JSON-LD + makale gövdesi + `og:image` adaylarını liste olarak çıkarıyor. `gorsel_denetim.en_iyi_gorseli_sec` bunları (`512px`) **tek `gemini-3.8-flash` Vision çağrısında** yarıştırıp yazılı banner (`yazili_banner_mi`) ve mikro ürün detaylarını (`detay_kirpinti_mi`) eliyor, tam ürün/dış kadrajı ve yatay odak noktasını (`odak_x_yuzde`) seçiyor. Birincil havuz zayıfsa veya elendiyse otomatik kardeş haber adaylarıyla karşılaştırıyor; Telegram'dan elle kaydırılan kadraj (`_manuel_odak`) ezilmiyor.
+  * *Model netleştirmesi:* Metin ve Vision denetimi `config.yaml → gemini.model` altında **`gemini-3.8-flash`** (yedek `gemini-3.6-flash`) kullanıyor; `gorsel.model: gemini-2.5-flash-image` yalnızca hiç fotoğraf bulunamadığında sıfırdan AI görsel üreten ayrı katmana aittir.
+- **8 Parçalı Kategori/Ritim Ses Bankası (`assets/audio/`, `src/ses.py`, `config.yaml`):**
+  * Mevcut [haber_fon.mp3](assets/audio/haber_fon.mp3) yanına `seslendirme.muzik_haritasi` ile 7 yeni tam boy (`-21 dB` dengeli) parça eklendi: `epical_drums_05.mp3` (kriz/asayiş), `driving_ambition.mp3` (savunma/bilim/uzay), `i_wont_surrender.mp3` (spor), `uplifting_bass.mp3` (teknoloji/otomotiv/AI), `shark_thank.mp3` (özel dosya/analiz), `breaking_news_1.mp3` (acil son dakika, CC BY 4.0) ve `breaking_news_5.mp3` (piyasa/borsa, CC BY 4.0). `src/ses.py → fon_muzigi_sec` kelime sınırı korumasıyla (`_kalip_var_mi`) doğru müziği seçiyor; `src/youtube.py` ve `src/facebook.py` aynı seçiciyi paylaşıyor, `CC BY 4.0` parçalarda video açıklamasına otomatik kısa atıf ekleniyor (`src/caption.py`).
+- **Tek Sayfa Seslendirme (`ed9b0cef`):** Tek haberli videolarda yalnızca 1. sayfa seslendiriliyor (`detay_okunsun: false`), kapanış çağrısı 1. slaytta yer alıyor ve detay slaytları `2.8–3.5 sn` akıyor.
+
 ### ✅ 7 EKİM 2026 — OZBORN STUDIO KÖPRÜSÜ CANLIYA ALINDI (kullanıcı onayıyla)
 
 - **D1:** `haber-bot-kopru` (`7cf4f96a-c7ee-4264-9dbb-5e1da67c93fd`, bölge EEUR), Worker'da `KOPRU` bağı.
@@ -1619,6 +1629,8 @@ instabot/
 | `tests/test_6_tur_gorsel.py` | 87 | Bir turun tamamı, maliyet sıfır. |
 | `tests/test_kaynak_erisim.py` | 159 | IP engeli teşhisi. |
 | `tests/test_barindirici.py` | 103 | Görsel barındırıcı testi. |
+| `tests/test_ai_foto_editoru.py` | — | Çoklu aday çıkarımı ve Gemini 3.8 Flash Vision Foto Editörü birim testleri. |
+| `tests/test_seslendirme.py` | — | ElevenLabs okunuş, zamanlama ve 8 parçalı müzik bankası / yönlendirme testleri. |
 
 ## 6. Teknik notlar — `src/`
 

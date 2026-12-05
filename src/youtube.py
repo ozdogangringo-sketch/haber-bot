@@ -85,9 +85,11 @@ def gunluk_yukleme_sayisi_artir(con=None) -> None:
 def youtube_icin_sesli_video_hazirla(
     video_yolu: Path | str,
     cikti_yolu: Path | str | None = None,
+    haberler: list | None = None,
+    ayarlar: dict | None = None,
 ) -> Path:
     """
-    YouTube Shorts ve Facebook Reels için videoya hafif, telifsiz haber ambiyans fon müziği miksler.
+    YouTube Shorts ve Facebook Reels için videoya haberin türüne/ritmine uygun fon müziği miksler.
     """
     yol = Path(video_yolu)
     if not yol.exists():
@@ -106,14 +108,16 @@ def youtube_icin_sesli_video_hazirla(
             import uuid
             yt_cikti = yol.with_name(f"{yol.stem}_yt_{uuid.uuid4().hex[:6]}.mp4")
 
-        # 1. assets/audio klasöründe özel hazır müzik var mı?
-        kok = Path(__file__).resolve().parent.parent
-        ses_klasoru = kok / "assets" / "audio"
+        # 1. Haberin kategori ve ritmine uygun fon müziğini seç
         ozel_muzik = None
-        if ses_klasoru.exists():
-            for aday in ses_klasoru.glob("*.mp3"):
-                ozel_muzik = aday
-                break
+        try:
+            from . import ses
+            ozel_muzik = ses.fon_muzigi_sec(haberler, ayarlar).get("yol")
+        except Exception:
+            kok = Path(__file__).resolve().parent.parent
+            varsayilan = kok / "assets" / "audio" / "haber_fon.mp3"
+            if varsayilan.exists():
+                ozel_muzik = varsayilan
 
         if ozel_muzik and ozel_muzik.exists():
             # Harici fon müziğini arka plana hafif (-14dB) miksle
@@ -212,6 +216,7 @@ def shorts_yukle(
     etiketler: list[str] | None = None,
     gizlilik: str = "public",
     ayarlar: dict | None = None,
+    haberler: list | None = None,
 ) -> dict[str, Any]:
     """
     1080x1920 MP4 videosunu YouTube Shorts olarak yükler ve yayınlar.
@@ -241,7 +246,7 @@ def shorts_yukle(
 
     # 2. SADECE YouTube Shorts için hafif ambiyans fon müziği ekle (zaten sesli değilse)
     if "_yt" not in yol.name:
-        yuklenecek_yol = youtube_icin_sesli_video_hazirla(yol)
+        yuklenecek_yol = youtube_icin_sesli_video_hazirla(yol, haberler=haberler, ayarlar=ayarlar)
         gecici_dosya = (yuklenecek_yol != yol)
     else:
         yuklenecek_yol = yol

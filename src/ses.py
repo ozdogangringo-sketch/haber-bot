@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -39,8 +40,63 @@ log = logging.getLogger(__name__)
 
 KOK = Path(__file__).resolve().parent.parent
 CIKTI = KOK / "data" / "output"
-FON_MUZIGI = KOK / "assets" / "audio" / "haber_fon.mp3"
+SES_KLASORU = KOK / "assets" / "audio"
+FON_MUZIGI = SES_KLASORU / "haber_fon.mp3"
 YEDEK_SES_ID = "J17lijyP1BHYcM7ld0Rg"  # Adam — config.yaml'da ses yoksa yedek
+
+# Tüm kelimeler kelime başı sınırıyla (r"(?<![a-zçğıöşü])...") eşleştirilir;
+# ayrıca "kazan-" gibi sahte alt-dize çakışmalarını önlemek için tam gövdeler yazılır.
+_KRIZ_KELIMELERI = (
+    r"kaza(?![nm])", "trafik kazası", "ölü", "ölüm", "yaralı", "şehit",
+    "deprem", "yangın", "saldırı", "tutukl", "gözaltı", "ceza", "kriz",
+    "iflas", "çöktü", "tehlike", "uyarı", "çatışma", "patlama", "savaş",
+)
+_SAVUNMA_BASARI_KELIMELERI = (
+    "kaan", "kızılelma", "anka", "baykar", "tusaş", "aselsan", "roketsan",
+    "hürjet", "gökbey", "siha", "iha", "teknofest", "togg", "uzay",
+    "uydu", "keşif", "nasa", "bilim", "füze", "envanter",
+)
+_OTOMOTIV_TEKNO_KELIMELERI = (
+    "otomobil", "araç", "elektrikli", "yapay zeka", "dacia", "tesla",
+    "iphone", "samsung", "apple", "google", "çip", "robot", "yazılım", "lansman",
+)
+_PIYASA_KELIMELERI = (
+    "borsa", "bist", "altın", "gümüş", "dolar", "euro", "kripto",
+    "bitcoin", "piyasa", "hisse", "viop", "endeks",
+)
+_ARASTIRMA_DOSYA_KELIMELERI = (
+    "dosya", "soruşturma", "dava", "kulis", "rapor", "skandal",
+    "teftiş", "ihale", "enflasyon", "faiz", "merkez bankası", "vergi", "bütçe", "zam",
+)
+
+
+def _kalip_var_mi(metin: str, kaliplar: tuple[str, ...]) -> bool:
+    """Kelime başı sınırı ile alt-dize çakışması (örn. cihaz/iha, kazandı/kaza) olmadan eşleştirir."""
+    if not metin:
+        return False
+    m = metin.lower()
+    for k in kaliplar:
+        desen = k if k.startswith("\\") or "(?" in k else re.escape(k)
+        if re.search(rf"(?<![a-z0-9çğıöşü]){desen}", m):
+            return True
+    return False
+
+_VARSAYILAN_MUZIK_HARITASI: Dict[str, Dict[str, str]] = {
+    "kriz": {"dosya": "epical_drums_05.mp3", "atif": ""},
+    "son_dakika_klasik": {
+        "dosya": "breaking_news_1.mp3",
+        "atif": "Müzik: Breaking News 1 - Sascha Ende (CC BY 4.0)",
+    },
+    "basari": {"dosya": "driving_ambition.mp3", "atif": ""},
+    "spor": {"dosya": "i_wont_surrender.mp3", "atif": ""},
+    "teknoloji": {"dosya": "uplifting_bass.mp3", "atif": ""},
+    "arastirma": {"dosya": "shark_thank.mp3", "atif": ""},
+    "piyasa": {
+        "dosya": "breaking_news_5.mp3",
+        "atif": "Müzik: Breaking News 5 - Sascha Ende (CC BY 4.0)",
+    },
+    "varsayilan": {"dosya": "haber_fon.mp3", "atif": ""},
+}
 
 ANLATIM_ONCESI_SN = 0.2   # slayt açıldıktan sonra sesin başlaması (kanca anında girer, sessizlik yok)
 ANLATIM_SONRASI_SN = 0.5  # ses bittikten sonra geçişe kadar nefes (1.22x hızla dinamik tempo)
@@ -149,21 +205,91 @@ def ses_etiketi_sec(haber: Any = None) -> str:
     metin = f"{baslik} {ozet}"
 
     # Kriz, kaza, adli veya olumsuz gelişmelerde her zaman vakur/ciddi haber spikeri tonu
-    kriz_kelimeleri = (
-        "kaza", "ölü", "yaralı", "şehit", "deprem", "yangın", "saldırı",
-        "tutukla", "gözaltı", "ceza", "kriz", "iflas", "çöktü", "tehlike", "uyarı",
-    )
-    if any(k in metin for k in kriz_kelimeleri):
+    if _kalip_var_mi(metin, _KRIZ_KELIMELERI):
         return "[serious, news anchor]"
 
-    savunma_kelimeleri = (
-        "kaan", "kızılelma", "anka", "baykar", "tusaş", "aselsan", "roketsan",
-        "hürjet", "gökbey", "siha", "iha", "teknofest", "togg", "uzay",
-    )
-    if kategori in ("teknoloji", "bilim", "spor") or any(k in metin for k in savunma_kelimeleri):
+    if kategori in ("teknoloji", "bilim", "spor") or _kalip_var_mi(metin, _SAVUNMA_BASARI_KELIMELERI):
         return "[confident, engaging]"
 
     return "[serious, news anchor]"
+
+
+def _muzik_anahtari_sec(haberler: Optional[List[Any]]) -> str:
+    """Haber listesinin tur/kategori/duygu profiline göre fon müziği anahtarını seçer."""
+    if not haberler:
+        return "varsayilan"
+    ilk = dict(haberler[0]) if hasattr(haberler[0], "keys") else {}
+    if not ilk:
+        return "varsayilan"
+
+    tur = str(ilk.get("tur") or "").lower().strip()
+    kategori = str(ilk.get("kategori") or "").lower().strip()
+    baslik = str(ilk.get("ig_baslik") or ilk.get("baslik_orj") or "").lower()
+    ozet = str(ilk.get("slayt_ozet") or ilk.get("ozet_orj") or "").lower()
+    metin = f"{baslik} {ozet}"
+
+    if tur == "ekonomi":
+        return "piyasa"
+    if len(haberler) > 1:
+        # Çoklu gündem turlarında yalnızca spor/teknoloji turları özelleşir; genel gündem ana fonla akar
+        kategoriler = {str((dict(x) if hasattr(x, "keys") else {}).get("kategori") or "").lower() for x in haberler}
+        if kategoriler == {"spor"}:
+            return "spor"
+        if kategoriler <= {"teknoloji", "bilim"}:
+            return "teknoloji"
+        return "varsayilan"
+
+    if _kalip_var_mi(metin, _KRIZ_KELIMELERI):
+        return "kriz"
+    if kategori == "bilim" or _kalip_var_mi(metin, _SAVUNMA_BASARI_KELIMELERI):
+        return "basari"
+    if kategori == "spor":
+        return "spor"
+    if tur in ("dosya", "kronoloji") or _kalip_var_mi(metin, ("dosya", "kronoloji")):
+        return "arastirma"
+    if kategori == "teknoloji" or _kalip_var_mi(metin, _OTOMOTIV_TEKNO_KELIMELERI):
+        return "teknoloji"
+    if _kalip_var_mi(metin, _PIYASA_KELIMELERI):
+        return "piyasa"
+    if kategori == "ekonomi" or _kalip_var_mi(metin, _ARASTIRMA_DOSYA_KELIMELERI):
+        return "arastirma"
+    if kategori in ("kultur", "yasam"):
+        return "teknoloji"
+    onem = int(ilk.get("onem_puani") or 0)
+    if onem >= 9 or _kalip_var_mi(baslik, ("son dakika", "flaş", "az önce")):
+        return "son_dakika_klasik"
+    return "varsayilan"
+
+
+def fon_muzigi_sec(haberler: Optional[List[Any]] = None,
+                   ayarlar: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Haberin kategorisine/duygusuna uygun fon müziğini (`yol`, `ad`, `atif`, `anahtar`) döner."""
+    anahtar = _muzik_anahtari_sec(haberler)
+    konfig = _ayar(ayarlar, "muzik_haritasi", {}) or {}
+    if not isinstance(konfig, dict):
+        konfig = {}
+
+    secim = konfig.get(anahtar) if isinstance(konfig.get(anahtar), dict) else None
+    if not secim:
+        secim = _VARSAYILAN_MUZIK_HARITASI.get(anahtar, _VARSAYILAN_MUZIK_HARITASI["varsayilan"])
+
+    dosya_adi = str(secim.get("dosya") or "haber_fon.mp3").strip()
+    yol = Path(dosya_adi)
+    if not yol.is_absolute():
+        yol = SES_KLASORU / dosya_adi
+
+    atif = str(secim.get("atif") or "").strip()
+    if not yol.exists():
+        yol = FON_MUZIGI
+        anahtar = "varsayilan"
+        atif = ""
+
+    return {
+        "anahtar": anahtar,
+        "yol": yol,
+        "ad": yol.stem.replace("_", " ").title(),
+        "atif": atif,
+    }
 
 
 def _hizlandir_atempo(ses_yolu: Path, hiz: float) -> None:
@@ -429,21 +555,25 @@ def seslendirilmis_mi(yol: Optional[Path | str]) -> bool:
 
 def sesli_video_hazirla(video_yolu: Path, konusma: Optional[Path], muzik: bool,
                         ayarlar: Optional[Dict[str, Any]] = None,
-                        cikti_yolu: Optional[Path | str] = None) -> Path:
+                        cikti_yolu: Optional[Path | str] = None,
+                        haberler: Optional[List[Any]] = None) -> Path:
     """Anlatım (varsa) + fon müziği (istenirse) → "<ad>_sesli.mp4", ses seviyesi normalleşmiş."""
     cikti = Path(cikti_yolu) if cikti_yolu else video_yolu.with_name(f"{video_yolu.stem}_sesli.mp4")
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     seviye = f"loudnorm=I={_ayar(ayarlar, 'hedef_lufs', -14)}:TP=-1.5:LRA=11"
     muzik_seviye = _ayar(ayarlar, "fon_muzik_seviyesi", 0.55)
-    muzikli = muzik and FON_MUZIGI.exists()
+    muzik_yolu = FON_MUZIGI
+    if muzik:
+        muzik_yolu = fon_muzigi_sec(haberler, ayarlar)["yol"]
+    muzikli = muzik and muzik_yolu.exists()
     if konusma and muzikli:
-        komut = [ffmpeg, "-y", "-i", str(video_yolu), "-i", str(konusma), "-stream_loop", "-1", "-i", str(FON_MUZIGI),
+        komut = [ffmpeg, "-y", "-i", str(video_yolu), "-i", str(konusma), "-stream_loop", "-1", "-i", str(muzik_yolu),
                  "-filter_complex", f"[1:a]{seviye}[v];[2:a]volume={muzik_seviye}[m];[v][m]amix=inputs=2:duration=first:"
                  f"dropout_transition=2:normalize=0,alimiter=limit=0.95[aout]", "-map", "0:v", "-map", "[aout]"]
     elif konusma:
         komut = [ffmpeg, "-y", "-i", str(video_yolu), "-i", str(konusma), "-map", "0:v", "-map", "1:a", "-af", seviye]
     elif muzikli:  # seslendirme düştü ama müzik istendi: eskisi gibi fon müzikli
-        komut = [ffmpeg, "-y", "-i", str(video_yolu), "-stream_loop", "-1", "-i", str(FON_MUZIGI),
+        komut = [ffmpeg, "-y", "-i", str(video_yolu), "-stream_loop", "-1", "-i", str(muzik_yolu),
                  "-map", "0:v", "-map", "1:a", "-filter:a", "volume=0.20"]
     else:  # müziksiz ve ses yok: sessiz video "_sesli" adıyla; yükleyici müzik eklemesin
         komut = [ffmpeg, "-y", "-i", str(video_yolu), "-c", "copy"]
@@ -544,12 +674,20 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
     if sonuc is not None:
         sonuc["anlatim"] = bool(anlatim)
     try:
-        cikti = sesli_video_hazirla(sessiz, anlatim, muzik, ayarlar)
+        muzik_secim = fon_muzigi_sec(haberler, ayarlar)
+        cikti = sesli_video_hazirla(sessiz, anlatim, muzik, ayarlar, haberler=haberler)
+        if sonuc is not None:
+            sonuc["fon_muzik_ad"] = muzik_secim["ad"]
+            sonuc["fon_muzik_anahtar"] = muzik_secim["anahtar"]
+            sonuc["fon_muzik_atif"] = muzik_secim["atif"] if muzik else ""
+            sonuc["fon_muzik_atif_muzikli"] = muzik_secim["atif"]
         # Eğer müziksiz istendiyse ama YouTube/Facebook için fon müzikli versiyon da gerekiyorsa:
         if not muzik and sonuc is not None:
             muzikli_yol = sessiz.with_name(f"{sessiz.stem}_muzikli_sesli.mp4")
             try:
-                sonuc["video_muzikli"] = sesli_video_hazirla(sessiz, anlatim, True, ayarlar, cikti_yolu=muzikli_yol)
+                sonuc["video_muzikli"] = sesli_video_hazirla(
+                    sessiz, anlatim, True, ayarlar, cikti_yolu=muzikli_yol, haberler=haberler
+                )
             except Exception as e_m:
                 log.warning("YouTube/FB için fon müzikli versiyon üretilemedi: %s", e_m)
         elif muzik and sonuc is not None:

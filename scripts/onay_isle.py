@@ -363,6 +363,8 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
     paylasilan_video_yolu = None
     sessiz_video_yolu = None
     sesli_video_yolu = None
+    muzik_atifi_ana = ""
+    muzik_atifi_yt = ""
     yt_notu = ""
     yt_url = None
     tt_notu = ""
@@ -405,10 +407,14 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
                     sesli_video_yolu = ses_sonucu["video_muzikli"]
                 else:
                     sesli_video_yolu = anlatimli
+                muzik_atifi_ana = ses_sonucu.get("fon_muzik_atif") or ""
+                muzik_atifi_yt = ses_sonucu.get("fon_muzik_atif_muzikli") or ""
                 kip = "fon müzikli" if ses_modu == "muzikli" else "fon müziksiz"
                 motor_ad = ses_sonucu.get("motor", "ElevenLabs")
+                muzik_ad = ses_sonucu.get("fon_muzik_ad") or ""
+                muzik_bilgi = f" — 🎵 {muzik_ad}" if (muzik_ad and (ses_modu == "muzikli" or ses_sonucu.get("video_muzikli"))) else ""
                 # ⚠️ Kanal notlarına karışmaz: "⚠️" orada kanalı başarısız sayar
-                ses_notu = (f"\n🎙️ Seslendirme eklendi ({motor_ad}, {kip})" if ses_sonucu.get("anlatim")
+                ses_notu = (f"\n🎙️ Seslendirme eklendi ({motor_ad}, {kip}{muzik_bilgi})" if ses_sonucu.get("anlatim")
                             else "\n🔇 Seslendirme üretilemedi (TTS anahtarı/kotası) — videolar seslendirmesiz çıktı")
             elif dikey_gorseller:
                 # Düz "✅ Yayınla": Instagram Reels/TikTok sessiz video
@@ -428,17 +434,24 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
                                                      muzik=True, sonuc=ses_sonucu_yt)
                     if sesli and sesli.exists():
                         sesli_video_yolu = sesli
+                        muzik_atifi_yt = ses_sonucu_yt.get("fon_muzik_atif") or ""
                         if ses_sonucu_yt.get("anlatim"):
                             motor_yt = ses_sonucu_yt.get("motor", "ElevenLabs")
-                            ses_notu = f"\n🎙️ YouTube Shorts & FB Reels: {motor_yt} sesli + fon müzikli"
+                            muzik_yt_ad = ses_sonucu_yt.get("fon_muzik_ad") or ""
+                            ek_muzik_yt = f" ({muzik_yt_ad})" if muzik_yt_ad else ""
+                            ses_notu = f"\n🎙️ YouTube Shorts & FB Reels: {motor_yt} sesli + fon müzikli{ek_muzik_yt}"
                 except Exception as e_ses:
                     log.warning("YouTube/FB için sesli video üretilemedi: %s", e_ses)
                 if not sesli_video_yolu and sessiz_video_yolu:
                     try:
-                        from src import youtube
-                        sesli = youtube.youtube_icin_sesli_video_hazirla(sessiz_video_yolu)
+                        from src import youtube, ses
+                        muzik_secim = ses.fon_muzigi_sec(haberler, ayarlar)
+                        sesli = youtube.youtube_icin_sesli_video_hazirla(
+                            sessiz_video_yolu, haberler=haberler, ayarlar=ayarlar
+                        )
                         if sesli and sesli.exists():
                             sesli_video_yolu = sesli
+                            muzik_atifi_yt = muzik_secim.get("atif") or ""
                     except Exception as e_ses:
                         log.warning("Ortak fon müziği mikslenemedi: %s", e_ses)
         except Exception as e:
@@ -458,7 +471,10 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
 
         try:
             import html as html_lib
-            reels_aciklama_tg = caption.aciklamayi_kur(metin, haberler, kanal="reels", ayarlar=ayarlar)
+            reels_aciklama_tg = caption.aciklamayi_kur(
+                metin, haberler, kanal="reels", ayarlar=ayarlar,
+                ek_atif=(muzik_atifi_ana if ses_modu else ""),
+            )
             temiz_metin_tg = html_lib.escape(reels_aciklama_tg.strip())
 
             # A) Kullanıcı "🎙️ Sesli Yayınla" seçtiyse -> Telegram'a seslendirilmiş video
@@ -678,8 +694,8 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
             from src import youtube
             h0 = dict(haberler[0]) if haberler else {}
             baslik_yt = h0.get("ig_baslik") or h0.get("baslik_orj") or "Günün Gelişmeleri"
-            aciklama_yt = caption.aciklamayi_kur(metin, haberler, kanal="youtube", ayarlar=ayarlar)
-            yt_res = youtube.shorts_yukle(v_yolu_yt, baslik=baslik_yt, aciklama=aciklama_yt, ayarlar=ayarlar)
+            aciklama_yt = caption.aciklamayi_kur(metin, haberler, kanal="youtube", ayarlar=ayarlar, ek_atif=muzik_atifi_yt)
+            yt_res = youtube.shorts_yukle(v_yolu_yt, baslik=baslik_yt, aciklama=aciklama_yt, ayarlar=ayarlar, haberler=haberler)
             if yt_res.get("durum"):
                 with _lock:
                     yt_url = yt_res.get("url")
@@ -707,8 +723,8 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
             _bildir("facebook_reels", "❌ Video Yok", increment=True)
             return
         try:
-            aciklama_fb = caption.aciklamayi_kur(metin, haberler, kanal="reels", ayarlar=ayarlar)
-            fb_reel_res = facebook.reels_yayinla(v_yolu_fb, aciklama_fb, ayarlar)
+            aciklama_fb = caption.aciklamayi_kur(metin, haberler, kanal="reels", ayarlar=ayarlar, ek_atif=muzik_atifi_yt)
+            fb_reel_res = facebook.reels_yayinla(v_yolu_fb, aciklama_fb, ayarlar, haberler=haberler)
             if fb_reel_res:
                 with _lock:
                     fb_reel_id = fb_reel_res
@@ -752,7 +768,7 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
                 dikey_gorseller = video.reels_dikey_gorselleri_uret(urller, haberler=haberler, ayarlar=ayarlar)
                 v_yolu_reels = video.slaytlardan_reels_uret(dikey_gorseller, fps=30, gecis_suresi=0.5, haberler=haberler)
 
-            aciklama_reels = caption.aciklamayi_kur(metin, haberler, kanal="reels", ayarlar=ayarlar)
+            aciklama_reels = caption.aciklamayi_kur(metin, haberler, kanal="reels", ayarlar=ayarlar, ek_atif=muzik_atifi_ana)
 
             video_url = upload_image.video_yukle(v_yolu_reels, ayarlar)
             kapak_url = urller[0] if urller else None
@@ -1889,6 +1905,7 @@ def foto_odak_islemi(con, ayarlar: dict, haberler: list, mesaj_id: int, odak_yuz
     con.execute("UPDATE haberler SET odak_x_yuzde = ? WHERE id = ?", (odak_yuzde, h["id"]))
     con.commit()
     h["odak_x_yuzde"] = odak_yuzde
+    h["_manuel_odak"] = True
     if isinstance(haberler[0], dict):
         haberler[0]["odak_x_yuzde"] = odak_yuzde
 

@@ -1317,6 +1317,33 @@ seslendirme:
   tur_kipi: "basliklar"
   # Son slaytta; önce gerekçe sonra çağrı. "Beğenin" bilerek yok.
   kapanis_cagrisi: "Gündemi kaçırmak istemiyorsanız takipte kalın."
+  # Haber kategorisi / heyecan / ritme göre dinamik fon müziği eşlemesi
+  # (5 Ara 2026, kullanıcı ses bankası seçimi — Seçenek 10 hariç).
+  muzik_haritasi:
+    kriz:
+      dosya: "epical_drums_05.mp3"
+      atif: ""
+    son_dakika_klasik:
+      dosya: "breaking_news_1.mp3"
+      atif: "Müzik: Breaking News 1 - Sascha Ende (CC BY 4.0)"
+    basari:
+      dosya: "driving_ambition.mp3"
+      atif: ""
+    spor:
+      dosya: "i_wont_surrender.mp3"
+      atif: ""
+    teknoloji:
+      dosya: "uplifting_bass.mp3"
+      atif: ""
+    arastirma:
+      dosya: "shark_thank.mp3"
+      atif: ""
+    piyasa:
+      dosya: "breaking_news_5.mp3"
+      atif: "Müzik: Breaking News 5 - Sascha Ende (CC BY 4.0)"
+    varsayilan:
+      dosya: "haber_fon.mp3"
+      atif: ""
 
 # ----------------------------------------------------------------------
 # OzBorn Studio mobil uygulaması (7 Eki 2026)

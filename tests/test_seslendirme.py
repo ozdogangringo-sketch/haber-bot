@@ -304,6 +304,62 @@ class TestYayinBaglantisi(unittest.TestCase):
         self.assertIn("Reels videosu ve açıklama metni Telegram'a iletildi (trend müzik için)", govde)
 
 
+class TestMuzikBankasiVeYonlendirme(unittest.TestCase):
+    def test_configdeki_tum_ses_dosyalari_diskte_mevcut(self):
+        ayarlar = yaml.safe_load((KOK / "config.yaml").read_text(encoding="utf-8"))
+        harita = (ayarlar.get("seslendirme") or {}).get("muzik_haritasi") or {}
+        self.assertGreaterEqual(len(harita), 7)
+        for anahtar, kayit in harita.items():
+            yol = ses.SES_KLASORU / kayit["dosya"]
+            self.assertTrue(yol.exists(), f"{anahtar} ses dosyası eksik: {yol}")
+            # Seçenek 10 (techno_fights) eklenmemiş olmalı
+            self.assertNotIn("techno_fights", str(yol))
+
+    def test_kategori_ve_heyecana_gore_dogru_muzik_secimi(self):
+        ayarlar = yaml.safe_load((KOK / "config.yaml").read_text(encoding="utf-8"))
+        kriz = ses.fon_muzigi_sec([{"kategori": "turkiye", "ig_baslik": "Büyük deprem sonrası acil uyarı"}], ayarlar)
+        self.assertEqual(kriz["yol"].name, "epical_drums_05.mp3")
+        self.assertEqual(kriz["atif"], "")
+
+        savunma = ses.fon_muzigi_sec([{"kategori": "teknoloji", "ig_baslik": "KAAN ilk uçuşunu başarıyla tamamladı"}], ayarlar)
+        self.assertEqual(savunma["yol"].name, "driving_ambition.mp3")
+
+        spor = ses.fon_muzigi_sec([{"kategori": "spor", "ig_baslik": "Derbi heyecanı nefes kesti"}], ayarlar)
+        self.assertEqual(spor["yol"].name, "i_wont_surrender.mp3")
+
+        oto = ses.fon_muzigi_sec([{"kategori": "ekonomi", "ig_baslik": "Yeni Dacia Striker elektrikli araç tanıtıldı"}], ayarlar)
+        self.assertEqual(oto["yol"].name, "uplifting_bass.mp3")
+
+        piyasa = ses.fon_muzigi_sec([{"kategori": "ekonomi", "ig_baslik": "Borsa İstanbul güne rekorla başladı"}], ayarlar)
+        self.assertEqual(piyasa["yol"].name, "breaking_news_5.mp3")
+        self.assertIn("CC BY 4.0", piyasa["atif"])
+
+        dosya = ses.fon_muzigi_sec([{"kategori": "ekonomi", "tur": "dosya", "ig_baslik": "Merkez Bankası faiz kararı analizi"}], ayarlar)
+        self.assertEqual(dosya["yol"].name, "shark_thank.mp3")
+
+        son_dk = ses.fon_muzigi_sec([{"kategori": "turkiye", "onem_puani": 9, "ig_baslik": "Son dakika gelişmesi açıklandı"}], ayarlar)
+        self.assertEqual(son_dk["yol"].name, "breaking_news_1.mp3")
+        self.assertIn("CC BY 4.0", son_dk["atif"])
+
+        # Alt-dize tuzakları: "kazandı" -> kriz değil, "cihaz" -> basari/iha değil
+        spor_kazandi = ses.fon_muzigi_sec([{"kategori": "spor", "ig_baslik": "Milli takım maçı kazandı"}], ayarlar)
+        self.assertEqual(spor_kazandi["yol"].name, "i_wont_surrender.mp3")
+        cihaz = ses.fon_muzigi_sec([{"kategori": "teknoloji", "ig_baslik": "Yeni akıllı cihaz duyuruldu"}], ayarlar)
+        self.assertEqual(cihaz["yol"].name, "uplifting_bass.mp3")
+
+    def test_caption_ek_atif_ve_etiket_duzeni(self):
+        from src import caption
+        haberler = [{"ig_hashtag": "dacia otomobil lansman fiyat"}]
+        temiz = caption.aciklamayi_kur("Ana metin.\n\n#eski", haberler, kanal="youtube")
+        self.assertNotIn("CC BY", temiz)
+
+        atifli = caption.aciklamayi_kur(
+            "Ana metin.\n\n#eski", haberler, kanal="youtube",
+            ek_atif="Müzik: Breaking News 5 - Sascha Ende (CC BY 4.0)",
+        )
+        self.assertIn("Müzik: Breaking News 5 - Sascha Ende (CC BY 4.0)\n\n#", atifli)
+
+
 if __name__ == "__main__":
     unittest.main()
 

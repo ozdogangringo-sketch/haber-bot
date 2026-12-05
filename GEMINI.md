@@ -207,16 +207,16 @@ Bu dosya projeyi devralan yapay zeka oturumu ve geliştiriciler içindir.
   * *Sabotaj Koruma Paketi (`TestSabotajKorumasi`):* Türkçe sözcüklerin ezilmesi engellendi (`tehlike` != `layk`, `reel` != `rils`, `it` != `ay-ti`, `ev` != `i-vi`, `su` != `es-yu-vi`, `can`, `at`, `on`, `in`, `TBMM`, `SGK`, `KDV`, `İBB`, `BİST`, `TOKİ`, `D-100`, `E-5`, `Prof. Dr.`). Eklerin ses uyumları (`SUV'lar` → `es-yu-vi'ler`, `iPhone'un` → `ayfon'un`, `Dacia'ya` → `Daçya'ya`, `BYD'nin` → `bi-vay-di'nin`) ve çift çevrim kararlılığı tam güvencededir.
 - **Testler (CI'da):** `tests/test_okunus.py` (222 test: 130+ satır sabotaj tablosu, 35 satır hız ve oransal birimler tablosu, 3000 rastgele sayı, 3000 karışık girdi, 90+ İngilizce fonetik ve sabotaj testi), `tests/test_seslendirme.py` (21), `tests/worker_sesli.test.mjs` (7); sözleşme testindeki düğme kapsamı yeni düğmeleri de kapsıyor.
 
-## 4. Görsel Seçim Standartları ve İyileştirme Yol Haritası
+## 4. Görsel Seçim Standartları ve AI Foto Editörü
 
-### 4 Katmanlı Akıllı Görsel Hiyerarşisi:
-1. **1. Katman — Web HD / 4K Basın Fotoğrafları Motoru (`src/fetch_web_image.py`):** 
-   - `gorsel_konu` doğrudan haberin odaklandığı somut varlık/marka/model/kulüp (`Volkswagen Passat Pro`, `Apple iPhone 16`, `Tesla Model 3`, `Beşiktaş`, `Boeing 737`, `Silivri gemi kazası`, `Lionel Messi`) olarak kaydedilir.
-   - Doğrudan haber ajanslarının ve yayıncıların 16:9 HD (`1200x675`, `1280x720`, `1372x772`, `1920x1080`) editoryal basın fotoğrafları çekilir.
-   - `atlanacak` parametresiyle çoklu arama sorgularındaki adaylar tek havuzda birleştirilip dedupe edilir; her "Başka Fotoğraf Bul" çağrısında olayın sıradaki gerçek basın karesi getirilir.
-2. **2. Katman — Akıllı Makale Basın & Ürün Görseli Çekici (`src/fetch_article.py`):** `og:image`, `twitter:image`, JSON-LD `NewsArticle` ve makale gövdesindeki orijinal lansman fotoğrafları taranır ve `gorsel_kalite` denetiminden geçirilir.
-3. **3. Katman — Wikimedia Commons & Pexels HD Stok (`src/fetch_photo.py`, `src/fetch_stock.py`):** Kişi portreleri ($\ge 1200\text{px}$) ve 4K dikey temsili stoklar. Marka ve ürün haberlerinde başka markanın stok fotoğrafının çekilmesi marka koruma filtresiyle engellenir.
-4. **4. Katman — Kategoriye Özel Gemini Görsel Motoru (`src/make_image.py`):** Hiçbir katmandan yüksek çözünürlüklü kaliteli fotoğraf bulunamazsa Gemini AI ile özel görsel üretimi.
+### Güncel Katmanlı Görsel Hiyerarşisi (Güncellendi: 5 Ara 2026):
+1. **1. Katman — Makale & Kardeş Havuzu + Gemini 3.8 Flash AI Foto Editörü (`src/fetch_article.py`, `src/gorsel_denetim.py`, `src/slaytlar.py`):**
+   - `haber_gorsel_adaylari_cek` yan/ilgili kutuları dışlayıp JSON-LD, makale gövdesi, galeri ve `og:image` adaylarını çoklu liste olarak toplar (`-3.jpg` sabit DH sezgisi kaldırıldı).
+   - `en_iyi_gorseli_sec` tüm adayları (`512px`) **tek `gemini-3.8-flash` Vision çağrısında** yan yana değerlendirir: yazılı banner'ları (`yazili_banner_mi`) ve ürün/otomobil haberlerindeki bagaj/aksesuar yakın çekimlerini (`detay_kirpinti_mi`) eler, tam kadraj kapağı ve `odak_x_yuzde` konumunu döndürür. Birincil adaylar yetersizse kardeş haber havuzu devreye girer.
+2. **2. Katman — Wikimedia Commons (`src/fetch_photo.py`):** Kişi ve kurum portreleri (Vision bağlam doğrulamalı).
+3. **3. Katman — Pexels HD Stok (`src/fetch_stock.py`):** Temsili fotoğraflar + tekrar engeli (`ARŞİV GÖRSELİ` etiketli).
+4. **4. Katman — Kontrollü Web Arama (`src/fetch_web_image.py` — varsayılan kapalı `web_gorsel_ara: false`):** Yalnızca son çare ve "Gerçek Fotoğraf Ara" butonu için Vision fail-closed kapılı arama.
+5. **5. Katman — AI Üretim (`gemini-2.5-flash-image`) & Gradyan Yedek (`src/make_image.py`):** Hiçbir gerçek/stok fotoğraf uygun değilse devreye girer.
 
 ---
 
@@ -250,7 +250,12 @@ Bu dosya projeyi devralan yapay zeka oturumu ve geliştiriciler içindir.
 
 ---
 
-## 6. Son 1 Ayın Kapsamlı Kronolojik Geliştirme Günlüğü (15 Ağustos – 30 Eylül 2026)
+## 6. Güncel Geliştirme Günlüğü
+
+### 🗓️ 5 Aralık 2026 (Gemini 3.8 Flash AI Foto Editörü & Kategorik Ses Bankası)
+- **AI Foto Editörü (`src/fetch_article.py`, `src/gorsel_denetim.py`, `src/slaytlar.py`):** Dacia Striker (`#793463`) haberinde DH'nin yazılı `og:image` banner'ı atlanırken kör `"-3.jpg"` kuralının bagaj file karesini alması üzerine çoklu aday çıkarımı (`haber_gorsel_adaylari_cek`) ve tek çağrılı `gemini-3.8-flash` Vision Foto Editörü (`en_iyi_gorseli_sec`) kuruldu. Banner'lar ve mikro detay çekimleri elenip tam ürün karesi + yatay odak (`odak_x_yuzde`) seçiliyor; elle kaydırılan kadraj (`_manuel_odak`) korunuyor.
+- **8 Parçalı Kategori & Heyecan Bazlı Ses Bankası (`assets/audio/`, `src/ses.py`, `src/caption.py`, `config.yaml`):** Mevcut `haber_fon.mp3` yanına 7 yeni parça (`epical_drums_05`, `driving_ambition`, `i_wont_surrender`, `uplifting_bass`, `shark_thank`, `breaking_news_1`, `breaking_news_5`) eklendi. `fon_muzigi_sec` kelime sınırı korumasıyla habere uygun fonu seçiyor ve `CC BY 4.0` parçalarda video açıklamasına otomatik kısa atıf düşüyor.
+- **Tek Sayfa Seslendirme (`ed9b0cef`):** Tek haberli postlarda yalnızca kapak seslendiriliyor (`detay_okunsun: false`), kapanış çağrısı 1. slaytta okunuyor.
 
 ### 🗓️ 30 Eylül 2026 (Kapsamlı Hız, Oransal Birimler ve Fonetik Okunuş Katmanı)
 - **30 Eyl:** **Kapsamlı Hız, Oransal Birimler ve Fonetik Okunuş Katmanı (`src/okunus.py` & `tests/test_okunus.py`):**

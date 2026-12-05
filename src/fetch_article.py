@@ -254,32 +254,34 @@ def og_gorseli_cek(link: str, zaman_asimi: int = 20) -> str | None:
       2. Schema.org JSON-LD NewsArticle 'image' alanı (Sitenin sunduğu orijinal tam boy basın görseli)
       3. Makale gövdesindeki ana manşet/ürün görseli (figure, featured-image, article img)
     """
-    cevap = _sayfayi_getir(link, zaman_asimi)
-    if cevap is None:
-        return None
-    try:
-        corba = BeautifulSoup(cevap.content, "html.parser")
-    except Exception as e:                            # noqa: BLE001
-        log.warning("Haber sayfası ayrıştırılamadı %s: %s", link, e)
-        return None
-
+def _corbadan_gorsel_adaylari(
+    corba: BeautifulSoup, link: str, azami: int = 8
+) -> list[str]:
+    """
+    Ayrıştırılmış HTML çorbasından benzersiz, yüksek kaliteli aday görsel URL'lerini
+    öncelik sırasıyla toplar (maksimum `azami` adet).
+    """
     # İstenmeyen görsel kalıpları (avatar, logo, sayaç, banner reklam, küçük thumbnail, ilan formları)
-    YASAK_DESENLER = [
+    YASAK_DESENLER = (
         "avatar", "author", "yazar", "logo", "banner_ad", "pixel",
         "tracker", "spacer", "placeholder", "icon", ".svg", ".gif",
         "share-button", "default_image", "no-image", "-150x150", "-300x",
         "-thumb", "small_thumb", "widget", "advert/documents", "ilan.memurlar",
         "kamuilan", "documents", "tablo", "dilekce", "ahaber2.png", "logo-text",
-        "/site/v2/i/", "channel_logo", "site_logo"
-    ]
+        "/site/v2/i/", "channel_logo", "site_logo", "1x1", "blank.",
+    )
+    YASAK_KONTEYNER = (
+        "related", "benzer", "ilgili", "sidebar", "widget",
+        "recommended", "tavsiye", "taboola", "outbrain", "comment", "yorum",
+    )
 
     def _gecerli_url_mi(u: str) -> bool:
         if not u or not isinstance(u, str):
             return False
-        u_low = u.lower()
+        u_low = u.lower().strip()
         if any(p in u_low for p in YASAK_DESENLER):
             return False
-        return u.startswith("http://") or u.startswith("https://") or u.startswith("//")
+        return u_low.startswith("http://") or u_low.startswith("https://") or u_low.startswith("//")
 
     def _temiz_url(u: str) -> str:
         u = u.strip()
@@ -304,31 +306,57 @@ def og_gorseli_cek(link: str, zaman_asimi: int = 20) -> str | None:
         u = re.sub(r"-\d{3,4}x\d{3,4}(\.[a-zA-Z]{3,4})$", r"\1", u)
         return u
 
-    # 0. Donanım Haber Makale İçi Temiz Basın Görselleri ve Galerisi
-    # DH, JSON-LD ve og:image alanına kendi kırmızı banner'ını basıyor.
-    # Makale galerisindeki fotoğraflar ise orijinal ve temiz lansman fotoğraflarıdır.
-    if "donanimhaber.com" in link:
-        galeri_adaylar = []
-        for img_el in corba.find_all("img"):
-            src = img_el.get("src") or img_el.get("data-src") or ""
-            if "galeri" in src and _gecerli_url_mi(src):
-                u = _temiz_url(src)
-                if u not in galeri_adaylar:
-                    galeri_adaylar.append(u)
-        if galeri_adaylar:
-            # -3.jpg veya -4.jpg / -2.jpg genelde ana ürünün en net ve temiz açılı basın karesidir
-            # (-1.jpg ortak lansmanlarda telefon veya aksesuara denk gelebiliyor)
-            for tercih in ("-3.jpg", "-4.jpg", "-2.jpg", "-5.jpg"):
-                for u in galeri_adaylar:
-                    if tercih in u:
-                        return u
-            return galeri_adaylar[0]
-        for img_el in corba.find_all("img"):
-            src = img_el.get("src") or img_el.get("data-src") or ""
-            if "/src/" in src and _gecerli_url_mi(src):
-                return _temiz_url(src)
+    def _ilgili_blokta_mi(el) -> bool:
+        ebeveyn = el.parent
+        derinlik = 0
+        while ebeveyn is not None and derinlik < 7:
+            if ebeveyn.name in ("aside", "footer", "nav"):
+                return True
+            attr = " ".join(
+                list(ebeveyn.get("class") or []) + ([str(ebeveyn.get("id") or "")])
+            ).lower()
+            if attr and any(k in attr for k in YASAK_KONTEYNER):
+                return True
+            ebeveyn = ebeveyn.parent
+            derinlik += 1
+        return False
 
-    # 1. JSON-LD Yapılandırılmış Veri (Sitenin doğrudan sunduğu orijinal yüksek çözünürlüklü basın görseli)
+    def _anahtar(u: str) -> str:
+        temiz = u.split("?", 1)[0].split("#", 1)[0].lower()
+        return re.sub(r"-\d{3,4}x\d{3,4}(\.[a-z0-9]+)$", r"\1", temiz)
+
+    sonuc: list[str] = []
+    gorulen_anahtar: set[str] = set()
+
+    def _ekle(ham_u: str | None) -> bool:
+        if len(sonuc) >= azami or not ham_u or not _gecerli_url_mi(ham_u):
+            return False
+        temiz = _temiz_url(ham_u)
+        anahtar = _anahtar(temiz)
+        if not temiz or anahtar in gorulen_anahtar:
+            return False
+        gorulen_anahtar.add(anahtar)
+        sonuc.append(temiz)
+        return len(sonuc) >= azami
+
+    # 0. Donanım Haber: og:image ve JSON-LD üzerinde kırmızı/yazılı banner var.
+    # Tüm temiz galeri & makale /src/ karelerini sırayla topla (sabit -3.jpg kör seçimi yok;
+    # gerçek en iyi kareyi AI Foto Editörü seçecek).
+    if "donanimhaber.com" in (link or ""):
+        for img_el in corba.find_all("img"):
+            if _ilgili_blokta_mi(img_el):
+                continue
+            src = img_el.get("src") or img_el.get("data-src") or ""
+            if "galeri" in src and _ekle(src):
+                return sonuc
+        for img_el in corba.find_all("img"):
+            if _ilgili_blokta_mi(img_el):
+                continue
+            src = img_el.get("src") or img_el.get("data-src") or ""
+            if "/src/" in src and _ekle(src):
+                return sonuc
+
+    # 1. JSON-LD Yapılandırılmış Veri (Article / NewsArticle görselleri)
     for script in corba.find_all("script", attrs={"type": "application/ld+json"}):
         text = script.string or script.text
         if not text:
@@ -338,16 +366,12 @@ def og_gorseli_cek(link: str, zaman_asimi: int = 20) -> str | None:
         except Exception:
             continue
 
-        adaylar = []
-        if isinstance(veri, dict):
-            adaylar = veri.get("@graph") if "@graph" in veri else [veri]
-        elif isinstance(veri, list):
-            adaylar = veri
-
+        adaylar = veri.get("@graph") if isinstance(veri, dict) and "@graph" in veri else (
+            [veri] if isinstance(veri, dict) else (veri if isinstance(veri, list) else [])
+        )
         for aday in adaylar or []:
             if not isinstance(aday, dict):
                 continue
-            # Yalnızca haber/makale şemalarını kabul et, Organization/Person/WebSite logolarını atla
             tip = str(aday.get("@type", "")).lower()
             if tip in ("organization", "newsmediaorganization", "website", "person", "breadcrumblist"):
                 continue
@@ -370,32 +394,63 @@ def og_gorseli_cek(link: str, zaman_asimi: int = 20) -> str | None:
                             aday_urller.append(u)
 
             for u in aday_urller:
-                if _gecerli_url_mi(u):
-                    return _temiz_url(u)
+                if _ekle(u):
+                    return sonuc
 
-    # 2. Makale İçi Orijinal Basın Görseli (figure, featured-image, news-detail)
+    # 2. Makale İçi Orijinal Basın Görselleri (ana gövde, ilgili haber kartları hariç)
     for secici in (
         "article figure img", ".news-detail-image img", "main figure img",
         ".featured-image img", ".post-thumbnail img", "figure.wp-block-image img",
-        ".entry-content figure img", ".article-body figure img"
+        ".entry-content figure img", ".article-body figure img",
+        "article .article-content img", ".news-content img", "article img",
     ):
-        img_el = corba.select_one(secici)
-        if img_el:
+        for img_el in corba.select(secici):
+            if _ilgili_blokta_mi(img_el):
+                continue
             src = img_el.get("src") or img_el.get("data-src") or img_el.get("data-original")
-            if src and _gecerli_url_mi(src):
-                return _temiz_url(src)
+            if _ekle(src):
+                return sonuc
 
     # 3. Meta Etiketleri (OpenGraph, Twitter kartı)
     for ozellik in ("og:image:secure_url", "og:image", "twitter:image", "twitter:image:src", "thumbnail"):
         etiket = (corba.find("meta", property=ozellik)
                   or corba.find("meta", attrs={"name": ozellik})
                   or corba.find("meta", attrs={"itemprop": "image"}))
-        if etiket and etiket.get("content"):
-            u = etiket["content"].strip()
-            if _gecerli_url_mi(u):
-                return _temiz_url(u)
+        if etiket and etiket.get("content") and _ekle(etiket["content"]):
+            return sonuc
 
-    return None
+    return sonuc
+
+
+def haber_gorsel_adaylari_cek(
+    link: str, zaman_asimi: int = 10, azami: int = 8
+) -> list[str]:
+    """Haber sayfasındaki temiz ve benzersiz görsel aday URL'lerini sıralı liste olarak döner."""
+    cevap = _sayfayi_getir(link, zaman_asimi)
+    if cevap is None:
+        return []
+    try:
+        corba = BeautifulSoup(cevap.content, "html.parser")
+    except Exception as e:                            # noqa: BLE001
+        log.warning("Haber sayfası ayrıştırılamadı %s: %s", link, e)
+        return []
+    return _corbadan_gorsel_adaylari(corba, link, azami=azami)
+
+
+def og_gorseli_cek(link: str, zaman_asimi: int = 10) -> str | None:
+    """
+    Haber sayfasından en kaliteli, temiz ve orijinal basın/lansman fotoğrafını alır.
+    """
+    cevap = _sayfayi_getir(link, zaman_asimi)
+    if cevap is None:
+        return None
+    try:
+        corba = BeautifulSoup(cevap.content, "html.parser")
+    except Exception as e:                            # noqa: BLE001
+        log.warning("Haber sayfası ayrıştırılamadı %s: %s", link, e)
+        return None
+    adaylar = _corbadan_gorsel_adaylari(corba, link, azami=1)
+    return adaylar[0] if adaylar else None
 
 
 def hd_gorsel_url_coz(u: str) -> list[str]:

@@ -195,6 +195,7 @@ def aciklamayi_kur(
     haberler: list,
     kanal: str = "reels",
     ayarlar: dict | None = None,
+    ek_atif: str = "",
 ) -> str:
     """
     Carousel caption'ını video açıklamasına çevirir.
@@ -219,6 +220,8 @@ def aciklamayi_kur(
         break
 
     govde = "\n".join(satirlar).rstrip()
+    if ek_atif and ek_atif.strip() and ek_atif.strip() not in govde:
+        govde = f"{govde}\n\n{ek_atif.strip()}" if govde else ek_atif.strip()
     kuyruk = " ".join(f"#{e}" for e in etiketler)
     return f"{govde}\n\n{kuyruk}" if govde else kuyruk
 
