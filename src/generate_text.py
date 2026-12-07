@@ -157,6 +157,24 @@ CEVAP_SEMASI = {
             "type": "string",
             "description": "Kaynaklar arasında skor, yaş, tutar veya sonuç çelişkisi varsa kısa not, yoksa boş string",
         },
+        "telaffuz_sozlugu": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "orijinal": {"type": "string"},
+                    "okunus": {"type": "string"},
+                },
+                "required": ["orijinal", "okunus"],
+            },
+            "description": (
+                "Yalnızca kanca, ig_baslik, slayt_ozet veya detay_metni içinde geçen; "
+                "Türkçe ses motorunun yanlış heceleyebileceği yabancı marka/kişi adı, İngilizce terim "
+                "veya alfanümerik kodlar için Türkçe spiker fonetik okunuşu "
+                "(ör. [{\"orijinal\": \"F-16\", \"okunus\": \"ef on altı\"}, {\"orijinal\": \"Nvidia\", \"okunus\": \"Envidya\"}]). "
+                "Tamamı saf Türkçe ise boş liste []."
+            ),
+        },
     },
     "required": [
         "baslik_alternatifleri", "ig_baslik", "ig_caption", "ig_hashtag", "onem_puani",
@@ -540,6 +558,13 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
     5) `"sirali_liste"` — İlk 5 / Top 6 sıralama, puan durumu, en çok ihracat yapan iller/sektörler veya şirket sıralaması içeren haberlerde (en az 3 öğe):
        `sablon_verisi`: `{{"liste_basligi": "Türkiye'nin En Çok İhracat Yapan 5 İli", "ogeler": [{{"ad": "İstanbul", "deger": "4,8 Milyar $", "alt_bilgi": "Toplam ihracatta %22 pay"}}, ...], "alt_not": "Veriler TİM Ekim ayı raporundan alınmıştır."}}`
 
+- telaffuz_sozlugu: Seslendirme motoru Türkçe alfabeyle gördüğü gibi okuduğu için, kanca / ig_baslik / slayt_ozet / detay_metni içinde geçen ve düz yazılışı yanlış telaffuz edilebilecek TÜM yabancı kişi/marka adlarını, İngilizce terimleri ve alfanümerik kodları Türkçe spiker fonetiğiyle listele:
+    Örnekler: `"F-16"` → `"ef on altı"`, `"S-400"` → `"es dört yüz"`, `"5G"` → `"beş ci"`, `"Nvidia"` → `"Envidya"`, `"DeepSeek"` → `"Dip Siik"`, `"Qwen"` → `"Kuven"`, `"Macron"` → `"Makron"`, `"Jensen Huang"` → `"Censın Huang"`, `"GPT-5"` → `"ci-pi-ti beş"`, `"Hugging Face"` → `"Haging Feys"`.
+    KURALLAR:
+    · Sıradan Türkçe kelimeleri, Türkçe özel isimleri ve sade sayıları EKLEME.
+    · Tamamı saf Türkçe ve yanlış okunma riski yoksa `[]` döndür.
+    · `orijinal` değerini haberde yazdığın BİREBİR biçimiyle ver; slayt metinlerini fonetik yazıyla BOZMA.
+
 onem_puani (1-10) — Türkiye'deki ortalama bir takipçinin bu haberi
 görmek isteme derecesi. Devlet önceliği değil, TAKİPÇİ önceliği ölçüyorsun.
 Üç şeye birlikte bak:
@@ -896,6 +921,10 @@ def _cevabi_coz(veri: dict) -> dict:
     for k in ("ig_caption", "ig_baslik"):
         if k in sonuc and isinstance(sonuc[k], str):
             sonuc[k] = filtre.markdown_temizle(sonuc[k])
+
+    # 3. Habere özel Türkçe telaffuz sözlüğünü doğrula ve sözlük biçimine çevir.
+    from src import okunus
+    sonuc["telaffuz_sozlugu"] = okunus.sozluk_dogrula(sonuc.get("telaffuz_sozlugu"))
 
     # Şema zorlamasına rağmen puanın aralıkta olduğunu doğrula
     puan = sonuc.get("onem_puani")

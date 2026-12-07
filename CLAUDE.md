@@ -395,6 +395,16 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 7 ARALIK 2026 — OTOMATİK TELAFFUZ SÖZLÜĞÜ & ALFANÜMERİK KOD DÜZELTMESİ (KATMAN 1 + 3)
+
+- **Katman 3 (`src/okunus.py`):**
+  * `5G` / `4.5G` / `3G` → `beş gram` bug'ı kapatıldı (`_birimler`'de küçük `g` yalnızca gram, büyük `G` ağ nesli `ci` okunur).
+  * `_kod_ve_ucaklar` adımı (`_model_ve_surum_sayilari`'ndan önce) `F-16`/`F16`/`F 16` (`ef on altı`), `F-35`, `S-400`, `C-130`, `B-2`, `Su-57`, `MiG-29`, `G20` ve `T10X`/`T10F` kodlarını Türkçe spiker fonetiğine çevirir; yerel yol kodlarına (`D-100`, `E-5`) ve Türkçe kelimelere (`su`, `B1`) dokunmaz. `_INGILIZCE_TABLO`'ya `GPT`, `USB-C`, `Type-C`, `Pro Max` eklendi.
+- **Katman 1 (`src/generate_text.py`, `src/db.py`, `src/ses.py`):**
+  * `CEVAP_SEMASI` ve `PROMPT`'a `telaffuz_sozlugu` (`[{"orijinal", "okunus"}]`) eklendi — ek API çağrısı olmadan **sıfır ek maliyetle** çalışır.
+  * Doğrulanan sözlük `haberler.telaffuz_sozlugu` sütununa ve bağlamdan bağımsız güvenli terimler (`onbellege_uygun_mu`) `db_senkron` 3 yönlü birleştirme uyumlu biçimde `ayarlar` tablosuna (`telaffuz:<terim>`) kaydedilir; `ses.metin_seslendir` ve `ses.anlatimli_video_uret` bu sözlüğü ElevenLabs + Fish Audio öncesinde uygular (`sozluk_uygula`).
+  * Katman 2 (yayın öncesi LLM ses dinleme) çift ElevenLabs kotası ve yanlış alarm riski nedeniyle eklenmedi; Katman 1 + 3 ile tüm çıkışlar saf Türkçe hecelemeye dönüştüğü için gereksiz yük önlendi.
+
 ### ✅ 7 ARALIK 2026 — FORMULA 1 (F1) ÖNEM KALİBRASYONU & RUTİN SEANS FİLTRESİ
 
 - **Kök neden (6 Ara Abu Dabi GP):** `Motorsport TR` beslemesindeki `"Resmi: Norris ceza aldı, McLaren üçüncülüğü kaybetti!"` (`#809926`, `_icerik_puani = 0.0`, Gemini `5`) ve `"Final yarışının kazananı Verstappen"` (`#808975`, Gemini `5`) hem ön eleme kelimelerine yakalanmıyor hem de Gemini prompt'larında F1 ölçeği tanımlı olmadığı için spor tekil eşiğinin (`7`) altında kalıyordu; buna karşılık `1./2. antrenman` haberleri başlıktaki rakamdan `+8` bonus alıyordu.

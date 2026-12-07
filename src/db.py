@@ -301,6 +301,8 @@ EK_KOLONLAR = {
     "video_url": "TEXT",
     # --- Çoklu Kaynak Teyidi & Çelişki Notu ---
     "kaynak_celiskisi": "TEXT",
+    # --- Habere Özel Türkçe Telaffuz Sözlüğü (JSON: {"F-16": "ef on altı"}) ---
+    "telaffuz_sozlugu": "TEXT",
 }
 
 
@@ -428,6 +430,48 @@ def _gecerli_kategori(deger) -> str | None:
     return ad if ad in KATEGORILER else None
 
 
+_TELAFFUZ_ONEK = "telaffuz:"
+
+
+def telaffuz_onbellek_al(con=None) -> dict[str, str]:
+    """Veritabanındaki öğrenen telaffuz sözlüğünü (ayarlar 'telaffuz:*') döndürür."""
+    from . import okunus
+    if con is None:
+        if not DB_YOLU.exists():
+            return {}
+        try:
+            with sqlite3.connect(f"file:{DB_YOLU}?mode=ro", uri=True, timeout=5) as c:
+                c.row_factory = sqlite3.Row
+                return telaffuz_onbellek_al(c)
+        except Exception:
+            return {}
+    try:
+        satirlar = con.execute(
+            "SELECT anahtar, deger FROM ayarlar WHERE anahtar LIKE ?",
+            (f"{_TELAFFUZ_ONEK}%",),
+        ).fetchall()
+    except Exception:
+        return {}
+    ham = {
+        s["anahtar"][len(_TELAFFUZ_ONEK):]: s["deger"]
+        for s in satirlar
+        if s["anahtar"] and s["deger"]
+    }
+    return okunus.sozluk_dogrula(ham)
+
+
+def telaffuz_onbellek_kaydet(con, sozluk) -> int:
+    """Bağlamdan bağımsız güvenli yeni telaffuzları ayarlar tablosuna (satır bazlı) kaydeder."""
+    from . import okunus
+    dogrulanmis = okunus.sozluk_dogrula(sozluk)
+    eklenen = 0
+    for k, v in dogrulanmis.items():
+        if okunus.onbellege_uygun_mu(k):
+            ayar_yaz(con, f"{_TELAFFUZ_ONEK}{k}", v)
+            eklenen += 1
+    return eklenen
+
+
 def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = None):
     """
     Gemini'nin ürettiği Instagram metnini kaydeder ve haberi
@@ -444,6 +488,10 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
     etiketler = uretilen.get("ig_hashtag") or []
     if isinstance(etiketler, str):
         etiketler = etiketler.split()
+
+    from . import okunus
+    telaffuz_dict = okunus.sozluk_dogrula(uretilen.get("telaffuz_sozlugu"))
+    telaffuz_json = json.dumps(telaffuz_dict, ensure_ascii=False) if telaffuz_dict else None
 
     con.execute(
         """
@@ -478,6 +526,7 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
                detay_sablonu     = COALESCE(?, detay_sablonu, 'standart'),
                sablon_verisi     = COALESCE(?, sablon_verisi),
                kaynak_celiskisi  = ?,
+               telaffuz_sozlugu  = ?,
                makale_metni      = COALESCE(?, makale_metni),
                durum             = 'metin_hazir',
                hata_mesaji       = NULL
@@ -518,10 +567,16 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
                 else ((uretilen.get("sablon_verisi") or "").strip() or None)
             ),
             (uretilen.get("kaynak_celiskisi") or "").strip() or None,
+            telaffuz_json,
             makale_metni,
             haber_id,
         ),
     )
+    if telaffuz_dict:
+        try:
+            telaffuz_onbellek_kaydet(con, telaffuz_dict)
+        except Exception:
+            pass
 
 
 def bekleyenler(con, durum: str = "yeni", limit: int = 10):

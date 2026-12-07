@@ -37,9 +37,10 @@ ondalıktan, birimler sayıların yazıya dönüşünden ÖNCE çözülür.
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
-from typing import Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Sayılar
@@ -779,12 +780,19 @@ def _birimler(metin: str) -> str:
     for kisa, acik in _BIRIMLER:
         if not kisa[0].isalnum():  # "₺500", "$500"
             metin = re.sub(rf"{re.escape(kisa)}\s*({_SAYI_BICIMI})", rf"\1 {acik}", metin)
-        if kisa == "m":
-            desen = rf"({_SAYI_BICIMI})\s*m(?![{_HARF}0-9²³/]){_EK}"
+        if kisa in ("m", "g"):
+            desen = rf"({_SAYI_BICIMI})\s*{kisa}(?![{_HARF}0-9²³/]){_EK}"
         else:
             harf_duyarsiz = "(?i:" + re.escape(kisa) + ")"
             desen = rf"({_SAYI_BICIMI})\s*{harf_duyarsiz}(?![{_HARF}0-9²³/]){_EK}"
         metin = re.sub(desen, lambda m, a=acik: f"{m[1]} {a}" + (_ek_uyumu(a, m[2]) if m[2] else ""), metin)
+
+    # 10b. Mobil ağ nesilleri: 2G, 3G, 4G, 4.5G, 5G, 6G (küçük 'g' gramdır, büyük 'G' ağdır)
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])(2|3|4|4[.,]5|5|6)\s*G(?![{_HARF}0-9]){_EK}",
+        lambda m: f"{m[1]} ci" + (f"'{_ek_uyumu('ci', m[2])}" if m[2] else ""),
+        metin,
+    )
 
     # 11. Sayısız Tek Başına Kalan Birimler
     metin = re.sub(r"\bkm\s*/\s*s\b", "kilometre bölü saat", metin, flags=re.IGNORECASE)
@@ -924,6 +932,101 @@ def _model_ve_surum_sayilari(metin: str) -> str:
     return re.sub(desen_tireli, cevir_tireli, metin)
 
 
+_HARF_KODU_OKUNUS = {
+    "F": "ef",
+    "S": "es",
+    "C": "ci",
+    "B": "bi",
+    "G": "ci",
+    "T": "te",
+    "X": "iks",
+}
+
+
+def _kod_ve_ucaklar(metin: str) -> str:
+    """Alfanümerik havacılık, savunma ve uluslararası kodları spiker telaffuzuna çevirir.
+
+    Türkçe harf adıyla okunan yerel yol kodlarına (D-100, E-5, O-4) DOKUNMAZ.
+    Örnekler:
+      F-16 / F16 / F 16  -> ef on altı
+      F-35 / F35         -> ef otuz beş
+      S-400 / S400       -> es dört yüz
+      C-130              -> ci yüz otuz
+      B-2                -> bi iki
+      Su-57 / MiG-29     -> su elli yedi / mig yirmi dokuz
+      G20 / G-7          -> ci yirmi / ci yedi
+      T10X / T10F        -> te on iks / te on ef
+    """
+    def _cevir_harf_sayi(harf_ok: str, sayi_str: str, ek: str) -> str:
+        sayi_metin = sayi_yazi(int(sayi_str))
+        sonuc = f"{harf_ok} {sayi_metin}"
+        return f"{sonuc}'{_ek_uyumu(sayi_metin, ek)}" if ek else sonuc
+
+    # Togg T10X / T10F gibi harf + sayı + harf kodları
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])T(\d{{1,2}})([FXfx]){_EK}(?![{_HARF}\d])",
+        lambda m: (
+            lambda son_ok: f"te {sayi_yazi(int(m[1]))} {son_ok}"
+            + (f"'{_ek_uyumu(son_ok, m[3])}" if m[3] else "")
+        )(_HARF_KODU_OKUNUS[m[2].upper()]),
+        metin,
+    )
+    # F serisi savaş uçakları: F-16, F16, F 16, F-35, F-22, F-15, F-18, F-4, F-5
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])F(?:-(?:1|2|3|4|5|14|15|16|18|22|35|117)|[ ]?(?:14|15|16|18|22|35|117)){_EK}(?![{_HARF}\d])",
+        lambda m: (
+            "ef-bir" + (f"'{_ek_uyumu('bir', m[1])}" if m[1] else "")
+            if m[0].startswith("F-1") and m[0][2:3] in ("", "'", "’")
+            else _cevir_harf_sayi(
+                "ef",
+                re.search(r"\d+", m[0]).group(0),  # type: ignore[union-attr]
+                m[1] or "",
+            )
+        ),
+        metin,
+    )
+    # S-300 / S-400 / S-500 hava savunma sistemleri
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])S[ -]?(300|400|500){_EK}(?![{_HARF}\d])",
+        lambda m: _cevir_harf_sayi("es", m[1], m[2] or ""),
+        metin,
+    )
+    # C-130 / C-17 nakliye uçakları & B-2 / B-52 / B-21 bombardıman uçakları
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])C-(?:130|17|295|5){_EK}(?![{_HARF}\d])|"
+        rf"(?<![{_HARF}\d])C(130|17){_EK}(?![{_HARF}\d])",
+        lambda m: _cevir_harf_sayi(
+            "ci",
+            re.search(r"\d+", m[0]).group(0),  # type: ignore[union-attr]
+            (m[1] or m[2] or ""),
+        ),
+        metin,
+    )
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])B-(1|2|21|52){_EK}(?![{_HARF}\d])",
+        lambda m: _cevir_harf_sayi("bi", m[1], m[2] or ""),
+        metin,
+    )
+    # MiG / Su serisi uçaklar (Türkçe "su" ile çakışmaması için Su-57 / SU-35 büyük S + tire/rakam şart)
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])(?:MiG|MİG|mig)[ -]?(\d{{1,2}}){_EK}(?![{_HARF}\d])",
+        lambda m: _cevir_harf_sayi("mig", m[1], m[2] or ""),
+        metin,
+    )
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])(?:Su-|SU-|Su(?=\d{{2}})|SU(?=\d{{2}}))(\d{{1,2}}){_EK}(?![{_HARF}\d])",
+        lambda m: _cevir_harf_sayi("su", m[1], m[2] or ""),
+        metin,
+    )
+    # G7 / G8 / G20 zirveleri
+    metin = re.sub(
+        rf"(?<![{_HARF}\d])G[ -]?(7|8|20){_EK}(?![{_HARF}\d])",
+        lambda m: _cevir_harf_sayi("ci", m[1], m[2] or ""),
+        metin,
+    )
+    return metin
+
+
 def _isaretler_sayi(metin: str) -> str:
     metin = re.sub(r"(\d)\s*\+\s*(\d)", r"\1 artı \2", metin)  # 3+1 daire
     metin = re.sub(r"(\d)\s*[xX×]\s*(\d)", r"\1 çarpı \2", metin)
@@ -970,6 +1073,7 @@ _INGILIZCE_TABLO: List[Tuple[str, str]] = [
     (rf"(?i)(?<![{_HARF}])PUBG(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "pab-ci"),
     (rf"(?i)(?<![{_HARF}])Exxen(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "eksen"),
     (rf"(?i)(?<![{_HARF}])ChatGPT(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "çet ci-pi-ti"),
+    (rf"(?<![{_HARF}])GPT(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "ci-pi-ti"),
     (rf"(?i)(?<![{_HARF}])OpenAI(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "open ey-ay"),
     (rf"(?i)(?<![{_HARF}])DeepSeek(?:['’]([{_KUCUK}]+))?(?![{_HARF}])", "dip siik"),
     (rf"(?i)(?<![{_HARF}])Copilot(?:['’]([{_KUCUK}]+)|(u|ü|a|e|da|de|tan|ten))?(?![{_HARF}])", "kopaylıt"),
@@ -1038,6 +1142,9 @@ _INGILIZCE_TABLO: List[Tuple[str, str]] = [
     (rf"(?<![{_HARF}])NFT(?:['’]([{_KUCUK}]+)|(ler|lar|i|e|de|den))?(?![{_HARF}])", "en-ef-ti"),
     (rf"(?<![{_HARF}])VPN(?:['’]([{_KUCUK}]+)|(ler|lar|i|e|de|den))?(?![{_HARF}])", "vi-pi-en"),
     (rf"(?<![{_HARF}])SSD(?:['’]([{_KUCUK}]+)|(ler|lar|ye|ya|de|da|den|dan|si|sı|nin|nın))?(?![{_HARF}])", "es-es-di"),
+    (rf"(?<![{_HARF}])USB-C(?:['’]([{_KUCUK}]+)|(ye|ya|de|da|den|dan|si|sı))?(?![{_HARF}])", "yu-es-bi si"),
+    (rf"(?i)(?<![{_HARF}])Type-C(?:['’]([{_KUCUK}]+)|(ye|ya|de|da|den|dan|si|sı))?(?![{_HARF}])", "tayp si"),
+    (rf"(?i)(?<![{_HARF}])Pro\s+Max(?:['’]([{_KUCUK}]+)|(i|ı|e|a|de|da|ten|tan))?(?![{_HARF}])", "pro meks"),
     (rf"(?<![{_HARF}])USB(?:['’]([{_KUCUK}]+)|(ler|lar|ye|ya|de|da|den|dan))?(?![{_HARF}])", "yu-es-bi"),
     (rf"(?i)(?<![{_HARF}])(?:wi-fi|wifi)(?:['’]([{_KUCUK}]+)|(ya|ye|a|e|da|de|dan|den|ın|in))?(?![{_HARF}])", "vay-fay"),
     (rf"(?<![{_HARF}])(?:API|Api)(?:['’]([{_KUCUK}]+)|(ler|lar|si|sı|ye|ya|de|da))?(?![{_HARF}])", "ey-pi-ay"),
@@ -1202,17 +1309,121 @@ def _son_temizlik(metin: str) -> str:
     return metin.strip(" ,")
 
 
+_ONBELLEK_YASAKLI_KELIMELER = frozenset({
+    "ev", "su", "it", "can", "kar", "gül", "at", "on", "in", "reel", "like", "var", "yok",
+})
+_HARF_RAKAM_KARISIK_DESEN = re.compile(r"(?=.*[A-Za-zÇĞİÖŞÜçğıöşü])(?=.*\d)")
+_YABANCI_HARF_DESEN = re.compile(r"[qwxQWX]")
+
+
+def sozluk_dogrula(ham: Any) -> Dict[str, str]:
+    """
+    Gemini'den veya önbellekten gelen telaffuz sözlüğünü güvenli hâle getirir.
+
+    Kabul edilen giriş: `[{"orijinal": "...", "okunus": "..."}]` veya `{"...": "..."}`.
+    Özdeş eşlemeler, döngüsel (idempotence bozacak) kayıtlar, saf sayılar ve
+    sıradan kısa Türkçe kelimeler elenir.
+    """
+    if isinstance(ham, str):
+        metin = ham.strip()
+        if not metin:
+            return {}
+        try:
+            ham = json.loads(metin)
+        except Exception:
+            return {}
+
+    ciftler: List[Tuple[str, str]] = []
+    if isinstance(ham, dict):
+        ciftler = [(str(k), str(v)) for k, v in ham.items()]
+    elif isinstance(ham, list):
+        for oge in ham:
+            if isinstance(oge, dict) and "orijinal" in oge and "okunus" in oge:
+                ciftler.append((str(oge["orijinal"]), str(oge["okunus"])))
+
+    temiz: Dict[str, str] = {}
+    for orijinal, okunus_val in ciftler:
+        o = re.sub(r"\s+", " ", orijinal or "").strip()
+        ok = re.sub(r"\s+", " ", okunus_val or "").strip()
+        if len(o) < 2 or not ok or o.isdigit():
+            continue
+        o_k = _tr_kucuk(o)
+        ok_k = _tr_kucuk(ok)
+        if o_k == ok_k:
+            continue
+        if o_k in _ONBELLEK_YASAKLI_KELIMELER and o.islower():
+            continue
+        # İdempotence koruması: okunuş içinde orijinal token aynen tekrar geçiyorsa ekleme
+        if re.search(rf"(?<![{_HARF}\d]){re.escape(o)}(?![{_HARF}\d])", ok):
+            continue
+        temiz[o] = ok
+    return temiz
+
+
+def onbellege_uygun_mu(orijinal: str) -> bool:
+    """Eşlemenin kalıcı telaffuz önbelleğine yazılacak kadar bağlamdan bağımsız olup olmadığını söyler."""
+    o = (orijinal or "").strip()
+    if len(o) < 2:
+        return False
+    if _tr_kucuk(o) in _ONBELLEK_YASAKLI_KELIMELER:
+        return False
+    if _YABANCI_HARF_DESEN.search(o):
+        return True
+    if _HARF_RAKAM_KARISIK_DESEN.search(o):
+        return True
+    if any(c.isupper() for c in o) and len(o) >= 3:
+        return True
+    return False
+
+
+def haber_telaffuz_sozlugu(haber: Any, ek_onbellek: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Kalıcı DB önbelleği + habere özel Gemini `telaffuz_sozlugu` sözlüğünü birleştirir (haber öncelikli)."""
+    sonuc = sozluk_dogrula(ek_onbellek) if ek_onbellek else {}
+    ham = None
+    if isinstance(haber, dict):
+        ham = haber.get("telaffuz_sozlugu")
+    elif haber is not None and hasattr(haber, "keys") and "telaffuz_sozlugu" in haber.keys():
+        ham = haber["telaffuz_sozlugu"]
+    if ham:
+        sonuc.update(sozluk_dogrula(ham))
+    return sonuc
+
+
+def sozluk_uygula(metin: str, sozluk: Any) -> str:
+    """Verilen telaffuz sözlüğünü kelime sınırları ve Türkçe ek uyumuyla uygular."""
+    temiz_sozluk = sozluk_dogrula(sozluk)
+    if not metin or not temiz_sozluk:
+        return metin
+    for orijinal, okunus_val in sorted(temiz_sozluk.items(), key=lambda kv: len(kv[0]), reverse=True):
+        # Kısa / tamamı büyük kodlar (EV, AI, X vb.) büyük/küçük harf duyarlı; uzun yabancı terimler esnek
+        bayrak = 0 if (len(orijinal) <= 3 or orijinal.isupper() or any(c.isdigit() for c in orijinal)) else re.IGNORECASE
+        desen = rf"(?<![{_HARF}\d]){re.escape(orijinal)}(?:['’]([{_KUCUK}]+))?(?![{_HARF}\d])"
+        metin = re.sub(
+            desen,
+            lambda m, o=okunus_val: f"{o}'{_ek_uyumu(o, m[1])}" if m[1] else o,
+            metin,
+            flags=bayrak,
+        )
+    return metin
+
+
 ADIMLAR: List[Callable[[str], str]] = [
     _temizle, _kisaltmalar, _borsa_kisaltmalari, _ada_parsel, _tarih_saat, _birimler, _kesirler, _siralar,
-    _romen_rakamlari, _model_ve_surum_sayilari,
+    _romen_rakamlari, _kod_ve_ucaklar, _model_ve_surum_sayilari,
     _isaretler_sayi, _sayilar, _ingilizce_terimler, _buyuk_harfler, _son_temizlik,
 ]
 
 
-def okunusa_cevir(metin: str) -> str:
+def okunusa_cevir(metin: str, ek_sozluk: Any = None) -> str:
     """Seslendirilecek metnin Türkçe okunuşu. Boş ya da metin olmayan girdi boş döner."""
     if not isinstance(metin, str) or not metin.strip():
         return ""
+    if ek_sozluk:
+        metin = _temizle(metin)
+        metin = sozluk_uygula(metin, ek_sozluk)
+        for adim in ADIMLAR[1:]:
+            metin = adim(metin)
+        return metin
     for adim in ADIMLAR:
         metin = adim(metin)
     return metin

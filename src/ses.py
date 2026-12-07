@@ -341,8 +341,12 @@ def metin_seslendir(
         bas_etiket = bas_etiket or m_etiket.group(1).strip()
         ham_metin = m_etiket.group(2).strip()
 
-    # Okunuş, sonra tek harfin tırnağı ve özel isim kesme kaynaştırması ("Aksoy'un" -> "Aksoyun")
-    temiz = okunus.tek_harfleri_belirginlestir(okunus.okunusa_cevir(ham_metin))
+    # Okunuş (kalıcı DB sözlüğü destekli), sonra tek harfin tırnağı ve özel isim kesme kaynaştırması ("Aksoy'un" -> "Aksoyun")
+    from . import db
+    onbellek = db.telaffuz_onbellek_al()
+    temiz = okunus.tek_harfleri_belirginlestir(
+        okunus.okunusa_cevir(ham_metin, ek_sozluk=onbellek or None)
+    )
     temiz = okunus.ses_icin_kesme_kaynat(temiz)
     if not temiz:
         return None
@@ -626,7 +630,11 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
             if metin:
                 ilgili_haber = haberler[min(i, len(haberler) - 1)] if haberler else None
                 etiket = ses_etiketi_sec(ilgili_haber)
-                sesler.append(metin_seslendir(f"{etiket} {metin}", ayarlar))
+                from . import db
+                onbellek = db.telaffuz_onbellek_al()
+                sozluk = okunus.haber_telaffuz_sozlugu(ilgili_haber, ek_onbellek=onbellek)
+                metin_hazir = okunus.sozluk_uygula(metin, sozluk) if sozluk else metin
+                sesler.append(metin_seslendir(f"{etiket} {metin_hazir}", ayarlar))
             else:
                 sesler.append(None)
         except Exception as e:

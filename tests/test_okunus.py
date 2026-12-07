@@ -791,6 +791,27 @@ class TestSabotajKorumasi(unittest.TestCase):
         self.assertEqual(ses_icin_kesme_kaynat("KDV'li fiyatlar"), "KDV'li fiyatlar")
         self.assertEqual(ses_icin_kesme_kaynat("SGK'ya başvuru"), "SGK'ya başvuru")
 
+    def test_savunma_kodlari_ve_5g_okunusu(self):
+        """F-16, S-400, 5G, GPT-5 gibi kodlar spiker telaffuzuna döner; yol/Türkçe kelimeler bozulmaz."""
+        ornekler = [
+            ("F-16 savaş uçakları havalandı", "ef on altı savaş uçakları havalandı"),
+            ("F16'lar sınırda uçtu", "ef on altı'lar sınırda uçtu"),
+            ("F-35 ve S-400 krizi", "ef otuz beş ve es dört yüz krizi"),
+            ("C-130 ve B-2 uçakları", "ci yüz otuz ve bi iki uçakları"),
+            ("Su-57 ve MiG-29 tatbikatı", "su elli yedi ve mig yirmi dokuz tatbikatı"),
+            ("5G ihalesi ve 5g altın", "beş ci ihalesi ve beş gram altın"),
+            ("4.5G'den 5G'ye geçiş", "dört virgül beş ci'den beş ci'ye geçiş"),
+            ("G20 zirvesi ve GPT-5 duyurusu", "ci yirmi zirvesi ve ci-pi-ti beş duyurusu"),
+            ("iPhone 17 Pro Max ve USB-C", "ayfon on yedi pro meks ve yu-es-bi si"),
+            ("Togg T10X ve T10F modelleri", "Togg te on iks ve te on ef modelleri"),
+            ("D-100 ve E-5 açık, su içtim", "D-100 ve E-5 açık, su içtim"),
+            ("B12 vitamini ve B1 ehliyeti", "B12 vitamini ve B1 ehliyeti"),
+        ]
+        for girdi, beklenen in ornekler:
+            with self.subTest(girdi=girdi):
+                self.assertEqual(okunusa_cevir(girdi), beklenen)
+                self.assertEqual(okunusa_cevir(beklenen), beklenen)
+
 
 if __name__ == "__main__":
     unittest.main()
