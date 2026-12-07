@@ -604,6 +604,19 @@ bu "biri konuştu" değil, OLAYDIR — düşürme, 7-8 bandında değerlendir.
   · "Bakan yapay zekânın önemini vurguladı"            -> 3-5
 Ayrım şu: birincisinde okuyucunun YAPABİLECEĞİ bir şey var.
 
+⚠️ FORMULA 1 (F1) ÖZEL KURALI:
+  · YARIŞ SONUÇLARI FİKS: F1 Grand Prix ana yarış kazananı, podyum veya
+    şampiyonluk haberi EN AZ 7 almalıdır (sezon finali ya da tarihi zafer 8).
+    Türkiye'de F1 kitlesi yüksektir, yarış sonucunu 4-5'e DÜŞÜRME.
+  · F1 SKANDAL / BÜYÜK CEZA / ŞOK OLAY: Sonucu değiştiren FIA cezaları,
+    diskalifiyeler, ağır kazalar, kural ihlali skandalları, şok takım/pilot
+    değişiklikleri 7-9 puan alır (ör. "Resmi: Norris ceza aldı, McLaren
+    üçüncülüğü kaybetti" -> 8, "Formula 1 Abu Dabi GP'yi Verstappen
+    kazandı" -> 7-8).
+  · SIRALAMA & ANTRENMAN TURLARI: Rutin 1./2./3. antrenman, sıralama/pole
+    özetleri ve sıradan pilot demeçleri ("aracımız dengesiz") EKSTREM bir
+    kaza, diskalifiye veya skandal YOKSA 1-3 puan alır; kesinlikle 5+ verme.
+
 {mod_talimati}
 {bilgi_uyarisi}
 HABER
@@ -1238,6 +1251,17 @@ duyuruyorsa (ücretsiz erişim, indirim, burs, kampanya, yeni hizmet)
 bu "biri konuştu" değil, OLAYDIR — düşürme, 7-8 bandında değerlendir.
 Ayrım: birincisinde okuyucunun YAPABİLECEĞİ bir şey var.
 
+⚠️ FORMULA 1 (F1) ÖZEL KURALI:
+  · YARIŞ SONUÇLARI FİKS: Formula 1 Grand Prix ana yarış sonucu (kazanan,
+    şampiyonluk) EN AZ 7 puan alır; final/şampiyonluk yarışı 7-8 alır.
+  · F1 SKANDAL / BÜYÜK CEZA / ŞOK OLAY: FIA cezalarıyla sıralama/podyum
+    değişmesi, diskalifiye, büyük kaza, skandal, şok transfer 7-9 alır.
+    Örnekler:
+      "Resmi: Norris ceza aldı, McLaren üçüncülüğü kaybetti!"   -> 8
+      "Formula 1 Abu Dabi Grand Prix'sini Max Verstappen kazandı" -> 7
+  · SIRALAMA & ANTRENMAN TURLARI: Rutin 1./2./3. antrenman, sıralama/pole
+    ve sıradan pilot demeçleri ekstrem kaza/diskalifiye/skandal YOKSA
+    1-3 puan alır (5+ VERME). Örnek: "Abu Dabi GP 2. antrenman lideri" -> 2.
 
 ════════════════════════════════════════════════════════════════
 İKİNCİ PUAN — paylasim (1-10): "BUNU BİRİNE GÖNDERİR MİYİM?"

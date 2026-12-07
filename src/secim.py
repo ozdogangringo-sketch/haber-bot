@@ -73,6 +73,122 @@ ACIKLAMA_SINYALLERI = [
 ]
 
 
+def _tr_kucult(metin: str) -> str:
+    """Türkçe İ/I tuzağına düşmeden metni küçük harfe indirger."""
+    return (metin or "").replace("İ", "i").replace("I", "ı").lower()
+
+
+# ----------------------------------------------------------------------
+# FORMULA 1 VE MOTOR SPORLARI SEANS FİLTRESİ & ÖNEM SİNYALİ (7 Ara 2026)
+# ----------------------------------------------------------------------
+# Rutin antrenman (1./2./3. antrenman, FP1-3) ve sıralama turları (pole, Q1-3)
+# ekstrem bir olay (büyük kaza, alev, hastane, diskalifiye, FIA skandalı)
+# yoksa havuza ve önerilere girmez. Yarış sonuçları ve F1 skandalları ise
+# başlıktaki rakam/kazananı/ceza körlüğünü aşarak güçlü biçimde öne çıkarılır.
+_MOTORSPORT_SEANS_BAGLAM_DESEN = re.compile(
+    r"\b(?:f1|formula\s*[123e]|grand\s*prix|gp|fia|motogp|wsbk|superbike|"
+    r"indycar|nascar|wrc|padok|fp[123]|q[123]|sq[123]|pole\s*pozisyon\w*|"
+    r"sprint\s*(?:sıralama|seans\w*)|serbest\s*antrenman|[123]\.\s*antrenman|"
+    r"sıralama\s*(?:turu|turları|turlarında|seansı|seansında|sonuçları)|"
+    r"takımlar\s*şampiyonas\w*|pilotlar\s*şampiyonas\w*|"
+    r"verstappen|hamilton|leclerc|norris|piastri|russell|antonelli|"
+    r"hadjar|tsunoda|stroll|albon|hulkenberg|gasly|ocon|bearman|lawson|"
+    r"colapinto|bortoleto|mclaren|haas|sauber|razgatlıoğlu|"
+    r"yas\s*marina|monza|suzuka|interlagos|silverstone)\b"
+)
+_F1_RUTIN_ANTRENMAN_DESEN = re.compile(
+    r"\b(?:[123]\.\s*antrenman|serbest\s*antrenman|fp[123])\b"
+)
+_F1_RUTIN_SIRALAMA_DESEN = re.compile(
+    r"\b(?:sprint\s+sıralama|sıralama\s+(?:turu|turları|turlarında|seansı|seansında|sonuçları)|sq[123]|q[123])\b|"
+    r"\b(?:gp|f1|formula\s*[123e]|motogp|wsbk)\b[^\n:]{0,28}\bsıralama\b"
+    r"(?=\s*[:\-–]|\s+(?:tur|seans|sonuç|lider|birinci))"
+)
+_F1_POLE_DESEN = re.compile(
+    r"\bpole(?:'[üui]|(?:\s+pozisyon\w*)|\s+(?:aldı|kazandı|sahibi))?\b"
+)
+_F1_EKSTREM_DESEN = re.compile(
+    r"\b(?:ağır\s+kaza|büyük\s+kaza|feci\s+kaza|korkutan\s+kaza|şiddetli\s+kaza|"
+    r"kaza\s+yaptı|bariyer\w*\s+çarpt\w*|duvara\s+çarpt\w*|takla\s+att\w*|"
+    r"parçalandı|alev\s+ald\w*|yangın|hastane\w*|yaraland\w*|hayatını\s+kaybet\w*|"
+    r"sağlık\s+durumu|ambulans|helikopter|bilinci|diskalifiye|ihraç|skandal|"
+    r"hiley\w*|usulsüzlük|kural\s+ihlali|inceleme\s+başlat\w*|soruşturma|"
+    r"büyük\s+ceza|ağır\s+ceza|şok\s+ceza|puan\s+sil\w*|elinden\s+al\w*|"
+    r"geri\s+alındı|kavga|yumruk|sabotaj|facia|fırtına|sel|"
+    r"iptal\s+edildi|ertelendi)\b"
+)
+_F1_HARIC_SERI_DESEN = re.compile(
+    r"\b(?:formula\s*[23e]|f[23]|f1\s*(?:2[0-9]|oyun\w*|academy)|"
+    r"motogp|wsbk|superbike|simülasyon|espor)\b"
+)
+_F1_ACIK_DESEN = re.compile(
+    r"\b(?:f1|formula\s*1|grand\s*prix|takımlar\s*şampiyonas\w*|"
+    r"pilotlar\s*şampiyonas\w*|verstappen|leclerc|norris|piastri|"
+    r"antonelli|hadjar|tsunoda|mclaren|haas|sauber|padok)\b"
+)
+_F1_IKINCIL_DESEN = re.compile(
+    r"\b(?:fia|hamilton|russell|sainz|ferrari|red\s*bull|mercedes|"
+    r"aston\s*martin|alpine|williams|gp)\b"
+)
+_F1_IKINCIL_BAGLAM_DESEN = re.compile(
+    r"\b(?:yarış\w*|grand\s*prix|gp|fia|şampiyon\w*|podyum\w*|ceza\w*|"
+    r"diskalifiye|inceleme|skandal|transfer|pilot\w*|takım\s+patron\w*|"
+    r"pit\s+stop|final\s+yarış\w*)\b"
+)
+_F1_SKANDAL_DESEN = re.compile(
+    r"\b(?:ceza\s+ald\w*|ceza\s+ver\w*|puan\s+sil\w*|diskalifiye|ihraç|"
+    r"skandal|inceleme\w*|soruşturma|yasakland\w*|kovuldu|görevden\s+al\w*|"
+    r"yollarını\s+ayırdı|imza\s+attı|anlaştı|transfer\s+ol\w*|"
+    r"üçüncülüğü\s+kaybet\w*|birinciliği\s+kaybet\w*|zaferi\s+alındı|"
+    r"ağır\s+kaza|feci\s+kaza|korkutan\s+kaza|kural\s+ihlali|usulsüz\w*)\b"
+)
+_F1_YARIS_SONUC_DESEN = re.compile(
+    r"\b(?:kazandı|kazananı|galibi|zafer\w*|podyum\w*|şampiyon\w*|"
+    r"ip[iı]\s+göğüsledi|ilk\s+sırada\s+bitirdi|final\s+yarış\w+)\b"
+)
+_F1_DEMEC_DESEN = re.compile(
+    r"(?:^[^:]{2,32}:\s*[\"“]|"
+    r"\b(?:düşünüyorum|umuyorum|hedefimiz|odaklandık|memnunum|üzgünüm|"
+    r"endişeli|bekliyoruz|inanıyorum|çalışacağız|konuştu|değerlendirdi|"
+    r"açıklamalarında\s+bulundu)\b)"
+)
+
+
+def _f1_olayi_mi(b: str) -> bool:
+    """Metnin F2/MotoGP dışı gerçek bir Formula 1 bağlamında olup olmadığını döndürür."""
+    if not b or _F1_HARIC_SERI_DESEN.search(b):
+        return False
+    if _F1_ACIK_DESEN.search(b):
+        return True
+    return bool(_F1_IKINCIL_DESEN.search(b) and _F1_IKINCIL_BAGLAM_DESEN.search(b))
+
+
+def f1_rutin_seans_elenmeli_mi(baslik: str, alternatif_baslik: str = "") -> bool:
+    """
+    Rutin F1/motorsport sıralama ve antrenman turlarını eler; ancak büyük kaza,
+    diskalifiye, skandal veya iptal gibi ekstrem olay varsa GEÇİRİR.
+    Futbol puan sıralaması veya takım antrenmanı gibi motor sporları dışı haberlere dokunmaz.
+    """
+    parcalar = [_tr_kucult(m) for m in (baslik, alternatif_baslik) if m]
+    if not parcalar:
+        return False
+    birlesik = " ".join(parcalar)
+    if not _MOTORSPORT_SEANS_BAGLAM_DESEN.search(birlesik):
+        return False
+    if _F1_EKSTREM_DESEN.search(birlesik):
+        return False
+    for b in parcalar:
+        if _F1_RUTIN_ANTRENMAN_DESEN.search(b) or _F1_RUTIN_SIRALAMA_DESEN.search(b):
+            return True
+        if _F1_POLE_DESEN.search(b) and not re.search(
+            r"\bpole'den\b|pozisyonundan\b|\b(?:yarış\w*\s+(?:kazandı|galibi)|"
+            r"yarışın\s+kazananı|gp\s+kazandı|podyum\w*|şampiyon\w*)\b",
+            b,
+        ):
+            return True
+    return False
+
+
 def _icerik_puani(baslik: str) -> float:
     """
     Başlığa bakarak haberin "olay mı, açıklama mı" olduğunu tahmin eder.
@@ -85,7 +201,7 @@ def _icerik_puani(baslik: str) -> float:
     mesajı" listeden geriledi, trafik kazaları ve operasyon haberleri
     öne çıktı.
     """
-    b = (baslik or "").lower()
+    b = _tr_kucult(baslik)
     puan = 0.0
     if re.search(r"\d", baslik or ""):
         puan += 8                                  # somut rakam taşıyor
@@ -93,6 +209,16 @@ def _icerik_puani(baslik: str) -> float:
         puan += 12
     if any(k in b for k in ACIKLAMA_SINYALLERI):
         puan -= 10
+
+    if f1_rutin_seans_elenmeli_mi(baslik):
+        puan -= 25.0
+    elif _f1_olayi_mi(b):
+        if _F1_SKANDAL_DESEN.search(b):
+            puan += 20.0
+        elif _F1_YARIS_SONUC_DESEN.search(b):
+            puan += 12.0 if "kazandı" in b or "şampiyon" in b else 18.0
+        elif _F1_DEMEC_DESEN.search(b):
+            puan -= 10.0
     return puan
 
 
@@ -100,7 +226,9 @@ _ETKILESIM_BONUS_DESEN = re.compile(
     r"\b(kyk|burs|asgari|maaş|maas|emekli|ikramiye|zam|indirim|vergi|faiz|"
     r"enflasyon|dolar|altın|altin|akaryakıt|benzin|motorin|kira|ehliyet|"
     r"pasaport|sınav|yks|kpss|ösym|deprem|fenerbahçe|galatasaray|beşiktaş|"
-    r"trabzonspor|milli takım|derbi|togg|yapay zeka|iphone|bist|hisse)\b",
+    r"trabzonspor|milli takım|derbi|togg|yapay zeka|iphone|bist|hisse|"
+    r"formula\s*1|f1|grand\s*prix|verstappen|hamilton|leclerc|norris|"
+    r"piastri|ferrari|mclaren|red\s*bull|fia)\b",
     re.IGNORECASE,
 )
 
@@ -225,6 +353,8 @@ def on_eleme(con, ayarlar: dict, kac: int | None = None) -> list:
     # --- KATMAN 1: kategori içi ham skor ---
     kategoriler: dict[str, list] = {}
     for haber in havuz:
+        if f1_rutin_seans_elenmeli_mi(haber["baslik_orj"] or ""):
+            continue
         yas = _yas_saat(haber)
         if yas > sinir_saat:
             continue
@@ -906,6 +1036,13 @@ def oneri_adaylari(havuz: list, ayarlar: dict, azami: int,
     # güçlü bedava kanıtı. Bu sinyal olmadan "Katılımevim" (6 kaynak)
     # ve "Tera Holding" (5 kaynak) günün en konuşulan ekonomi
     # olaylarıyken 24 adaya HİÇ giremiyordu.
+    havuz = [
+        h for h in havuz
+        if not f1_rutin_seans_elenmeli_mi(h["baslik_orj"] or "")
+    ]
+    if not havuz:
+        return []
+
     ortak_esik_m = s.get("konu_ortak_kelime_esigi", 2)
     mutabakat = kaynak_mutabakati(havuz, ortak_esik_m)
 

@@ -395,6 +395,16 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 7 ARALIK 2026 — FORMULA 1 (F1) ÖNEM KALİBRASYONU & RUTİN SEANS FİLTRESİ
+
+- **Kök neden (6 Ara Abu Dabi GP):** `Motorsport TR` beslemesindeki `"Resmi: Norris ceza aldı, McLaren üçüncülüğü kaybetti!"` (`#809926`, `_icerik_puani = 0.0`, Gemini `5`) ve `"Final yarışının kazananı Verstappen"` (`#808975`, Gemini `5`) hem ön eleme kelimelerine yakalanmıyor hem de Gemini prompt'larında F1 ölçeği tanımlı olmadığı için spor tekil eşiğinin (`7`) altında kalıyordu; buna karşılık `1./2. antrenman` haberleri başlıktaki rakamdan `+8` bonus alıyordu.
+- **Tek merkezli F1 filtresi ve skoru (`src/secim.py`, `src/aday.py`):**
+  * `secim.f1_rutin_seans_elenmeli_mi` rutin `1./2./3. antrenman`, `FP1-3`, `serbest antrenman`, `sıralama turları` ve `pole pozisyonu` haberlerini **yalnızca motor sporları bağlamında** (`_tr_kucult` ile Türkçe `İ`/`I` güvenli) eler; ancak büyük/korkutan kaza, bariyere çarpma, alev, hastane, diskalifiye, FIA skandalı/incelemesi, kural ihlali veya iptal/erteleme varsa geçirir. Futbol `"puan sıralaması"` / `"antrenman"` ve `"pole'den başlayıp yarışı kazandı"` gibi haberlere yanlış pozitif üretmez.
+  * Kapı hem `secim.oneri_adaylari` / `secim.on_eleme` öncesinde hem de tek kapı `aday.uygun_mu` (`ONERI`, `TEKIL`, `TUR` — `baslik_orj` + `ig_baslik` birlikte) içinde çalışır; `baslik_elemeleri`ne konmadı ki ekstrem kazalar RSS girişinde kaybolmasın.
+  * `_icerik_puani` ve `_ETKILESIM_BONUS_DESEN` içinde gerçek F1 bağlamındaki (F2/MotoGP/WSBK hariç) skandal/FIA cezası/diskalifiye (`+20`) ve F1 yarış sonucu (`+12..+18`) güçlendirilirken, rutin pilot demeçleri `-10` geriye düşürülür.
+- **Gemini puan kalibrasyonu (`src/generate_text.py`):** Hem `PROMPT` hem `TOPLU_PUAN_PROMPT` içine **FORMULA 1 (F1) ÖZEL KURALI** eklendi (yarış sonuçları fiks en az `7–8`, FIA cezaları/skandallar `7–9`, rutin sıralama/antrenman/demeçler `1–3`). 6 Aralık gerçek F1 başlıklarında canlı doğrulandı (`#809926` `5→8`, `#809500` `None→7`, `#808975` `5→7`, sıralama/antrenman `2–3`, ekstrem kaza `7`).
+- **Doğrulama (`tests/test_f1_oncelik.py`):** 6 yeni birim/entegrasyon testi, bütünlük testi ve 767 denetimli sözleşme testi yeşil.
+
 ### ✅ 5 ARALIK 2026 — AI FOTO EDİTÖRÜ (`gemini-3.8-flash`) & KATEGORİK SES BANKASI
 
 - **AI Foto Editörü (`src/fetch_article.py`, `src/gorsel_denetim.py`, `src/slaytlar.py`):**

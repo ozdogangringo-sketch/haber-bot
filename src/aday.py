@@ -288,6 +288,11 @@ def uygun_mu(haber, baglam: Baglam) -> tuple[bool, str]:
         if dogrula._sadelestir(yasakli).strip() in ham_metin:
             return False, f"yasaklı konu (Instagram topluluk standardı ihlali: {yasakli})"
 
+    # 0c) Rutin F1/motor sporları sıralama ve antrenman turları elenir;
+    # yalnızca büyük kaza, diskalifiye veya skandal gibi ekstrem olaylar geçer.
+    if secim.f1_rutin_seans_elenmeli_mi(baslik, h.get("baslik_orj") or ""):
+        return False, "rutin F1 sıralama/antrenman seansı (ekstrem olay yok)"
+
     # 1) Tazelik — bayat haber hiçbir bağlamda aday olmaz
     yas = _yas_saat(haber)
     if yas > baglam.tazelik_saat:
