@@ -44,7 +44,7 @@ import requests
 from dotenv import load_dotenv
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from . import db, fetch_flag
+from . import db, fetch_flag, gorsel_kalite
 
 log = logging.getLogger(__name__)
 load_dotenv()
@@ -710,8 +710,14 @@ def fotograftan_arkaplan(
       ve alt metin alanına kesintisiz editoryal degrade ile eritir.
     - odak_x_yuzde: Yatay kırpmada odak merkezini yüzde (0=sol, 50=orta, 100=sağ) olarak kaydırır.
     """
-    if getattr(foto, "_arkaplan_islendi", False) and foto.size == (genislik, yukseklik):
-        return foto.copy()
+    # ⚠️ PIL `.copy()` özel Python attribute'larını (_arkaplan_islendi) SİLİYOR,
+    # ama `.info` sözlüğünü koruyor (Seçil Erzan #816167 kök nedeni: 2x fotograftan_arkaplan
+    # + 3x UnsharpMask). İkisi de kontrol edilir ve korunur.
+    if (getattr(foto, "_arkaplan_islendi", False) or foto.info.get("arkaplan_islendi", False)) and foto.size == (genislik, yukseklik):
+        kopya = foto.copy()
+        kopya._arkaplan_islendi = True
+        kopya.info["arkaplan_islendi"] = True
+        return kopya
 
     foto = ImageOps.exif_transpose(foto).convert("RGB")
     f_genislik, f_yukseklik = foto.size
@@ -783,9 +789,10 @@ def fotograftan_arkaplan(
     koyu_zemin = Image.new("RGB", (genislik, yukseklik), (4, 24, 28))
     canvas.paste(koyu_zemin, (0, 0), mask)
 
-    # 4. Kristal netleştirme
-    res = canvas.filter(ImageFilter.UnsharpMask(radius=1.2, percent=105, threshold=2))
+    # 4. Tek geçişli nazik kristal netleştirme (.info['arkaplan_islendi'] .copy() sonrası da korunur)
+    res = gorsel_kalite.kristal_netlestir(canvas)
     res._arkaplan_islendi = True
+    res.info["arkaplan_islendi"] = True
     return res
 
 

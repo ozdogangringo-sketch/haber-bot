@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from typing import Any
-from PIL import Image, ImageFilter, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 log = logging.getLogger(__name__)
 
@@ -154,6 +154,54 @@ def gorsel_kalite_denetle(
 
 def kristal_netlestir(img: Image.Image) -> Image.Image:
     """
-    Fotoğrafa ince, profesyonel editoryal keskinlik kazandırır (Hale/halo oluşturmaz).
+    Fotoğrafa ince, haloesuz ve doğal editoryal keskinlik kazandırır.
+    Yüksek percent (105+) ve düşük threshold (<4) JPEG bloklarını ve cildi
+    piksellendirdiği için tek geçişte nazik parametrelerle uygulanır.
     """
-    return img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=110, threshold=2))
+    return img.filter(ImageFilter.UnsharpMask(radius=0.8, percent=45, threshold=4))
+
+
+def yapay_buyutme_suphesi(img: Image.Image) -> bool:
+    """
+    Yüksek boyutlu görünen (örn. 1920x1080) ama kaynakta küçük thumbnail'den
+    büyütüldüğü için basamak/piksel blokları taşıyan görselleri tespit eder.
+
+    Sert eleme yerine kardeş kaynak (örn. NTV/AA/Sözcü temiz HD) aramasını
+    tetiklemek ve varsa temiz adayı öne geçirmek için kullanılır.
+    """
+    try:
+        w, h = img.size
+        if w < 1200 or h < 600:
+            return False
+        g = img.convert("L")
+        merkez = g.crop((w // 4, h // 6, 3 * w // 4, 2 * h // 3))
+        mw, mh = merkez.size
+        if mw < 30 or mh < 30:
+            return False
+
+        e_full = ImageStat.Stat(merkez.filter(ImageFilter.FIND_EDGES)).mean[0]
+        if e_full <= 0.2:
+            return False
+        up = merkez.resize(
+            (max(1, mw // 3), max(1, mh // 3)), Image.BILINEAR
+        ).resize((mw, mh), Image.BILINEAR)
+        d_mean = ImageStat.Stat(ImageChops.difference(merkez, up)).mean[0]
+        if d_mean <= 0.3:
+            return False
+        detay_orani = d_mean / e_full
+
+        d1 = ImageChops.difference(
+            merkez.crop((1, 0, mw, mh)),
+            merkez.crop((0, 0, mw - 1, mh)),
+        )
+        ikiz = d1.point(lambda v: 255 if v <= 1 else 0)
+        sicrama = d1.point(lambda v: 255 if v >= 5 else 0)
+        basamak_img = ImageChops.darker(
+            ikiz.crop((0, 0, mw - 2, mh)),
+            sicrama.crop((1, 0, mw - 1, mh)),
+        )
+        basamak = (ImageStat.Stat(basamak_img).mean[0] / 255.0) if basamak_img else 0.0
+        return basamak >= 0.025 or detay_orani < 0.34
+    except Exception as e:
+        log.debug("Yapay büyütme denetimi başarısız: %s", e)
+        return False

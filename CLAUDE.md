@@ -395,6 +395,14 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 8 ARALIK 2026 — FOTOĞRAF PİKSELLENMESİ & 3× KESKİNLEŞTİRME DÜZELTMESİ (`#816167` SEÇİL ERZAN)
+
+- **Kök neden 1 (`Image.copy()` + 3× `UnsharpMask`):** `slaytlar.son_dakika_uret` içinde `ham_arkaplan.copy()` çağrısı PIL'in özel Python attribute'u olan `_arkaplan_islendi`yi sildiği için `make_image.story_haber`, `1080×1920` arka planı **ikinci kez** `fotograftan_arkaplan`'a sokuyordu (2× perde + 2× yansıma + `_gorseli_indir`'deki ön keskinleştirme dâhil toplam **3× `UnsharpMask(110%/105%/105%)`**). Yüz bölgesi kenar varyansı (`edge_var`) `592.7`'den **`5.649–5.809`**'a (~10 kat) fırlayıp insan yüzünü kareli mozaike çeviriyordu.
+- **Kök neden 2 (`yapay_buyutme_suphesi` & ön keskinleştirme):**
+  * `src/make_image.py → fotograftan_arkaplan` içinde bayrak artık PIL `.copy()` sonrası da korunan **`res.info["arkaplan_islendi"] = True`** içinde de taşınıyor.
+  * `slaytlar._gorseli_indir`, `fetch_photo`, `fetch_stock`, `fetch_web_image` içindeki erken ön keskinleştirmeler kaldırıldı; `gorsel_kalite.kristal_netlestir` tek geçişte nazik/haloesuz `UnsharpMask(radius=0.8, percent=45, threshold=4)` değerine çekildi.
+  * `gorsel_kalite.yapay_buyutme_suphesi` (`w >= 1200`, basamak/detay oranı) ile Habertürk `1920×1080` gibi küçük kaynaktan büyütülmüş karelerde `slaytlar._en_iyi_haber_gorseli` erken dönüş yapmayıp kardeş kaynakları (`NTV 2140×1200`, `Sözcü 1200×900`) tarıyor (`#816167` tekrar üretiminde `edge_var: 5649.6 → 384.8` olarak doğrulandı).
+
 ### ✅ 7 ARALIK 2026 — OTOMATİK TELAFFUZ SÖZLÜĞÜ & ALFANÜMERİK KOD DÜZELTMESİ (KATMAN 1 + 3)
 
 - **Katman 3 (`src/okunus.py`):**

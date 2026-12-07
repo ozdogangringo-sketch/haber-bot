@@ -236,8 +236,7 @@ def fotograf_ara(
                     log.info("Web görsel adayı elendi (%s): %s", url, sebep)
                     continue
 
-                net_foto = gorsel_kalite.kristal_netlestir(foto.convert("RGB"))
-                gecerli_adaylar.append((net_foto, aday))
+                gecerli_adaylar.append((foto.convert("RGB"), aday))
                 log.info("Webden temiz HD basın fotoğrafı onaylandı (%sx%s, %.1f KB): %s",
                          foto.width, foto.height, ham_boyut_kb, url)
                 break

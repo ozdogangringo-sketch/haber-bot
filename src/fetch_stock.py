@@ -236,7 +236,7 @@ def fotografi_indir(kayit: dict) -> Image.Image | None:
         if not kaliteli:
             log.info("Pexels görsel adayı kalite filtresine takıldı (%s): %s", kayit.get("baslik"), sebep)
             return None
-        return gorsel_kalite.kristal_netlestir(foto)
+        return foto
     except Exception as e:
         log.warning("Pexels fotoğrafı indirilemedi (%s): %s", kayit.get("baslik"), e)
         return None

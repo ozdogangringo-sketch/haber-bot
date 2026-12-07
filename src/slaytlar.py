@@ -148,7 +148,7 @@ def _gorseli_indir(url: str, g: dict):
 
             alan = foto.width * foto.height
             if alan > en_buyuk_alan:
-                en_iyi_foto = gorsel_kalite.kristal_netlestir(foto.convert("RGB"))
+                en_iyi_foto = foto.convert("RGB")
                 en_buyuk_alan = alan
             if foto.width >= 1920:
                 break
@@ -644,10 +644,14 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
 
     from . import gorsel_denetim
 
+    def _tercih_skoru(aday_sozluk: dict) -> tuple[int, int]:
+        temiz = 0 if gorsel_kalite.yapay_buyutme_suphesi(aday_sozluk["foto"]) else 1
+        return (temiz, aday_sozluk["alan"])
+
     if not vision_acik:
         # Vision kapalıyken klasik yüksek çözünürlük fallback'i + kardeş taraması
-        en_iyi = max(birincil_havuz, key=lambda a: a["alan"], default=None)
-        if en_iyi and en_iyi["foto"].width >= MUKEMMEL_GENISLIK:
+        en_iyi = max(birincil_havuz, key=_tercih_skoru, default=None)
+        if en_iyi and en_iyi["foto"].width >= MUKEMMEL_GENISLIK and not gorsel_kalite.yapay_buyutme_suphesi(en_iyi["foto"]):
             return en_iyi["foto"], en_iyi["kaynak"]
         for link in kardes_linkler(con, haber):
             kardes_havuz = _linkten_gorsel_adaylari(
@@ -655,9 +659,9 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
                 gorulen_imzalar=gorulen_imzalar, azami_indir=2,
             )
             for a in kardes_havuz:
-                if en_iyi is None or a["alan"] > en_iyi["alan"]:
+                if en_iyi is None or _tercih_skoru(a) > _tercih_skoru(en_iyi):
                     en_iyi = a
-            if en_iyi and en_iyi["foto"].width >= MUKEMMEL_GENISLIK:
+            if en_iyi and en_iyi["foto"].width >= MUKEMMEL_GENISLIK and not gorsel_kalite.yapay_buyutme_suphesi(en_iyi["foto"]):
                 break
         return (en_iyi["foto"], en_iyi["kaynak"]) if en_iyi else (None, None)
 
@@ -665,14 +669,15 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
     hayatta_kalan_birincil: list[dict] = []
     birincil_secim = None
     birincil_yedek = None
+    birincil_yapay_buyutmeli = False
     if birincil_havuz:
         editor_karari = gorsel_denetim.en_iyi_gorseli_sec(
             birincil_havuz, baslik=baslik, konu=konu, baglam=baglam,
             ozne_tipi=ozne_tipi, kategori=kategori, ayarlar=ayarlar,
         )
         if editor_karari is None:
-            # Vision API erişilemedi: güvenlik gereği fail-open — en büyük temiz birincil kareyi kullan
-            en_iyi = max(birincil_havuz, key=lambda a: a["alan"])
+            # Vision API erişilemedi: güvenlik gereği fail-open — en temiz birincil kareyi kullan
+            en_iyi = max(birincil_havuz, key=_tercih_skoru)
             log.info("AI Foto Editörü yanıt vermedi (fail-open): %dx%d", en_iyi["foto"].width, en_iyi["foto"].height)
             return en_iyi["foto"], en_iyi["kaynak"]
 
@@ -681,7 +686,8 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
         secilen_puan = int(editor_karari.get("en_iyi_puan") or 0)
         if isinstance(secilen_id, int) and 0 <= secilen_id < len(birincil_havuz):
             secilen = birincil_havuz[secilen_id]
-            if secilen_puan >= 7 and secilen["foto"].width >= 1200:
+            yapay_suphe = gorsel_kalite.yapay_buyutme_suphesi(secilen["foto"])
+            if secilen_puan >= 7 and secilen["foto"].width >= 1200 and not yapay_suphe:
                 log.info(
                     "AI Foto Editörü seçti: birincil aday #%d (puan=%d/10, %dx%d, odak=%s%%) — %s",
                     secilen_id, secilen_puan, secilen["foto"].width, secilen["foto"].height,
@@ -689,6 +695,12 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
                 )
                 _odak_kaydet_otomatik(haber, editor_karari.get("odak_x_yuzde"), con=con)
                 return secilen["foto"], secilen["kaynak"]
+            if yapay_suphe:
+                birincil_yapay_buyutmeli = True
+                log.info(
+                    "Birincil adayda yapay büyütme/bloklaşma şüphesi (%dx%d) — daha temiz kardeş kaynak aranıyor",
+                    secilen["foto"].width, secilen["foto"].height,
+                )
             if secilen_puan >= 6:
                 birincil_yedek = (secilen, secilen_puan, editor_karari.get("odak_x_yuzde"))
 
@@ -727,8 +739,12 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
         except Exception as e:                        # noqa: BLE001
             log.debug("kardeş görseli alınamadı: %s", e)
 
-    # Birincil başarısız/eksik ve DB kardeşlerinden aday çıkmadıysa canlı Türk basını araması yap
-    if kardes_aday_sayisi == 0 and (birincil_secim is None or birincil_secim.get("en_iyi_id", -1) == -1):
+    # Birincil başarısız/eksik veya yapay büyütülmüşse ve DB kardeşlerinden aday çıkmadıysa canlı Türk basını araması yap
+    if kardes_aday_sayisi == 0 and (
+        birincil_secim is None
+        or birincil_secim.get("en_iyi_id", -1) == -1
+        or birincil_yapay_buyutmeli
+    ):
         haric = _alan(haber, "link")
         for link in canli_kardes_linkler(baslik, haric_link=haric, azami=3):
             if link in kardesler or len(birlesik_havuz) >= 6:
@@ -759,18 +775,24 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
             log.info("AI Foto Editörü birincil adayları eledi ve kardeş görsel bulunamadı")
         return None, None
 
+    # Kardeş/birleşik havuzda yapay büyütmesiz temiz adaylar varsa, yapay büyütülmüşleri yarıştan çıkar
+    temiz_havuz = [
+        a for a in birlesik_havuz if not gorsel_kalite.yapay_buyutme_suphesi(a["foto"])
+    ]
+    secim_havuzu = temiz_havuz[:6] if temiz_havuz else birlesik_havuz[:6]
+
     secim_b = gorsel_denetim.en_iyi_gorseli_sec(
-        birlesik_havuz[:6], baslik=baslik, konu=konu, baglam=baglam,
+        secim_havuzu, baslik=baslik, konu=konu, baglam=baglam,
         ozne_tipi=ozne_tipi, kategori=kategori, ayarlar=ayarlar,
     )
     if secim_b is None:
-        en_iyi = max(birlesik_havuz, key=lambda a: a["alan"])
+        en_iyi = max(secim_havuzu, key=_tercih_skoru)
         return en_iyi["foto"], en_iyi["kaynak"]
 
     secilen_id = secim_b.get("en_iyi_id", -1)
     secilen_puan = int(secim_b.get("en_iyi_puan") or 0)
-    if isinstance(secilen_id, int) and 0 <= secilen_id < len(birlesik_havuz) and secilen_puan >= 5:
-        kazanan = birlesik_havuz[secilen_id]
+    if isinstance(secilen_id, int) and 0 <= secilen_id < len(secim_havuzu) and secilen_puan >= 5:
+        kazanan = secim_havuzu[secilen_id]
         log.info(
             "AI Foto Editörü (kardeş/birleşik) seçti: aday #%d (puan=%d/10, %dx%d, kaynak=%s, odak=%s%%)",
             secilen_id, secilen_puan, kazanan["foto"].width, kazanan["foto"].height,
@@ -778,6 +800,12 @@ def _en_iyi_haber_gorseli(haber, g: dict, con=None, ayarlar: dict | None = None)
         )
         _odak_kaydet_otomatik(haber, secim_b.get("odak_x_yuzde"), con=con)
         return kazanan["foto"], kazanan["kaynak"]
+
+    if birincil_yedek is not None:
+        yedek_aday, yedek_puan, yedek_odak = birincil_yedek
+        log.info("Kardeş adaylar elendi; birincil geçerli kareye dönülüyor (puan=%d/10)", yedek_puan)
+        _odak_kaydet_otomatik(haber, yedek_odak, con=con)
+        return yedek_aday["foto"], yedek_aday["kaynak"]
 
     log.info("AI Foto Editörü tüm haber/kardeş adaylarını eledi -> sonraki katmana geçiliyor")
     return None, None
