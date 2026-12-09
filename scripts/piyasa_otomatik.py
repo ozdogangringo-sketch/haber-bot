@@ -502,9 +502,14 @@ def main() -> int:
                 if th_url:
                     canli_link_dugmeleri.append([{"text": "🧵 Threads'te Gör", "url": th_url}])
         except Exception as e:
-            log.warning("Threads bülten hatası: %s", e)
-            with _lock:
-                sonuclar.append(f"⚠️ Threads hatası: {type(e).__name__}")
+            if threads.token_suresi_doldu_mu(e):
+                log.warning("Threads bülten token süresi dolmuş, atlandı: %s", e)
+                with _lock:
+                    sonuclar.append("⏭️ Threads atlandı (Token Yenilenmeli)")
+            else:
+                log.warning("Threads bülten hatası: %s", e)
+                with _lock:
+                    sonuclar.append(f"⚠️ Threads hatası: {type(e).__name__}")
 
     # d) X (Twitter - 4:5)
     def _is_tw():

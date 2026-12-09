@@ -1245,6 +1245,12 @@ sosyal:
   # YouTube Shorts (Data API v3) üzerinden video paylaşılsın mı?
   # ⚠️ .env'de YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN gerekiyor.
   youtube_a_da_at: true
+  # YouTube Shorts 1080p HD encode ve Türkçe ses indeksleme için "private + publishAt" ısınma penceresi.
+  # 9-10 puan acil haberler +10 dk, normal haberler +25 dk (+7..53 sn rastgele jitter) sonra yayına açılır.
+  youtube_isinma_aktif: true
+  youtube_isinma_acil_esik: 9
+  youtube_isinma_acil_dakika: 10
+  youtube_isinma_normal_dakika: 25
 
   # Video açıklamasındaki 5. etiket — "etkileşim etiketi".
   #
@@ -1314,6 +1320,8 @@ seslendirme:
   # Turda (birden çok haber) — kullanıcı kararı 2026-09-26: "sadece başlıkları okunsun".
   #   basliklar: her slayt YALNIZCA kendi haberinin başlığını okur
   #   kapak: yalnızca ilk slayt, başlık + özet (kalan haberler sessiz)
+  # Kapaktaki 2-5 kelimelik merak kancası ("kanca") yalnızca görselde kalır; sesli okunmaz.
+  kanca_okunsun: false
   tur_kipi: "basliklar"
   # Son slaytta; önce gerekçe sonra çağrı. "Beğenin" bilerek yok.
   kapanis_cagrisi: "Gündemi kaçırmak istemiyorsanız takipte kalın."

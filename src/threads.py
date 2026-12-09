@@ -515,6 +515,16 @@ def jetonu_yenile() -> tuple[str, int]:
     return yeni, int(d.get("expires_in", 0)) // 86400
 
 
+def token_suresi_doldu_mu(hata: BaseException | str) -> bool:
+    """Threads OAuth jetonunun süresinin dolup dolmadığını veya geçersiz kaldığını döner."""
+    mesaj = str(hata or "").lower()
+    return (
+        "session has expired" in mesaj
+        or "error validating access token" in mesaj
+        or "invalid oauth access token" in mesaj
+    )
+
+
 def post_baglantisi(post_id: str) -> str:
     """Threads post bağlantısı — Telegram sonucunda göstermek için."""
     try:

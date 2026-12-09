@@ -697,10 +697,14 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
             aciklama_yt = caption.aciklamayi_kur(metin, haberler, kanal="youtube", ayarlar=ayarlar, ek_atif=muzik_atifi_yt)
             yt_res = youtube.shorts_yukle(v_yolu_yt, baslik=baslik_yt, aciklama=aciklama_yt, ayarlar=ayarlar, haberler=haberler)
             if yt_res.get("durum"):
+                publish_tsi = yt_res.get("publish_at_tsi")
                 with _lock:
                     yt_url = yt_res.get("url")
-                    yt_notu = "\n▶️ YouTube Shorts yayınlandı"
-                _bildir("youtube", "✅ Yayında", increment=True)
+                    if publish_tsi:
+                        yt_notu = f"\n⏰ YouTube Shorts planlandı ({publish_tsi} TSİ • HD Isınma)"
+                    else:
+                        yt_notu = "\n▶️ YouTube Shorts yayınlandı"
+                _bildir("youtube", f"⏰ Planlandı ({publish_tsi} TSİ)" if publish_tsi else "✅ Yayında", increment=True)
             else:
                 hata_yt = yt_res.get("hata", "")
                 log.warning("YouTube Shorts yayınlanamadı: %s", hata_yt)
@@ -855,10 +859,16 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
             log.info("Threads: %s (%s/%s halka)", th_id, th_adet, len(halkalar))
             _bildir("threads", "✅ Yayında" if not th_yarim else "⚠️ Yarım", increment=True)
         except Exception as e:
-            log.warning("Threads paylaşılamadı: %s", e)
-            with _lock:
-                th_notu = f"\n⚠️ Threads'e gitmedi: {type(e).__name__}"
-            _bildir("threads", "❌ Hata", increment=True)
+            if threads.token_suresi_doldu_mu(e):
+                log.warning("Threads erişim tokeni süresi dolmuş, kanal atlanıyor: %s", e)
+                with _lock:
+                    th_notu = "\n⏭️ Threads atlandı (Token Yenilenmeli)"
+                _bildir("threads", "⏭️ Atlandı (Token Yenilenmeli)", increment=True)
+            else:
+                log.warning("Threads paylaşılamadı: %s", e)
+                with _lock:
+                    th_notu = f"\n⚠️ Threads'e gitmedi: {type(e).__name__}"
+                _bildir("threads", "❌ Hata", increment=True)
 
     def _is_twitter():
         nonlocal tw_gonderi_id, tw_notu
@@ -998,7 +1008,7 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
         telafi_dugmeleri.append([{"text": "🔄 📱 Story'i Tekrar Paylaş", "callback_data": f"retry_kanal:story:{mesaj_id}"}])
     if paylas_fb and (not fb_id or "⚠️" in fb_notu):
         telafi_dugmeleri.append([{"text": "🔄 📘 Facebook'a Tekrar Gönder", "callback_data": f"retry_kanal:facebook:{mesaj_id}"}])
-    if paylas_th and (not th_gonderi_id or "⚠️" in th_notu or th_yarim):
+    if paylas_th and "⏭️" not in th_notu and (not th_gonderi_id or "⚠️" in th_notu or th_yarim):
         telafi_dugmeleri.append([{"text": "🔄 🧵 Threads'e Tekrar Gönder", "callback_data": f"retry_kanal:threads:{mesaj_id}"}])
     if paylas_tw and (not tw_gonderi_id or "⚠️" in tw_notu):
         telafi_dugmeleri.append([{"text": "🔄 🐦 X'e Tekrar Gönder", "callback_data": f"retry_kanal:twitter:{mesaj_id}"}])
@@ -1298,8 +1308,12 @@ def kanal_telafi_et(con, ayarlar: dict, haberler: list, mesaj_id: int, kanal: st
             if th_url:
                 canli_linkler.append([{"text": "🧵 Threads'te Gör", "url": th_url}])
         except Exception as e:
-            log.exception("Threads telafi hatası: %s", e)
-            sonuclar.append(f"⚠️ <b>Threads:</b> Başarısız ({type(e).__name__}: {str(e)[:80]})")
+            if threads.token_suresi_doldu_mu(e):
+                log.warning("Threads telafi token süresi dolmuş: %s", e)
+                sonuclar.append("⏭️ <b>Threads:</b> Atlandı (Token Yenilenmeli)")
+            else:
+                log.exception("Threads telafi hatası: %s", e)
+                sonuclar.append(f"⚠️ <b>Threads:</b> Başarısız ({type(e).__name__}: {str(e)[:80]})")
 
     # 4. TWITTER / X TELAFİSİ
     if kanal in ("twitter", "hepsi"):
@@ -1379,11 +1393,15 @@ def kanal_telafi_et(con, ayarlar: dict, haberler: list, mesaj_id: int, kanal: st
             baslik_yt = h0.get("ig_baslik") or h0.get("baslik_orj") or "Günün Gelişmeleri"
             aciklama_yt = caption.aciklamayi_kur(
                 metin, haberler, kanal="youtube", ayarlar=ayarlar)
-            yt_res = youtube.shorts_yukle(video_yolu, baslik=baslik_yt, aciklama=aciklama_yt, ayarlar=ayarlar)
+            yt_res = youtube.shorts_yukle(video_yolu, baslik=baslik_yt, aciklama=aciklama_yt, ayarlar=ayarlar, haberler=haberler)
             if yt_res.get("durum"):
                 con.execute("UPDATE haberler SET youtube_post_id = ? WHERE telegram_message_id = ?", (yt_res.get("url"), mesaj_id))
                 con.commit()
-                sonuclar.append(f"▶️ <b>YouTube Shorts:</b> Başarıyla yüklendi! ({yt_res.get('url')})")
+                publish_tsi = yt_res.get("publish_at_tsi")
+                if publish_tsi:
+                    sonuclar.append(f"⏰ <b>YouTube Shorts:</b> Planlandı ({publish_tsi} TSİ • HD Isınma)! ({yt_res.get('url')})")
+                else:
+                    sonuclar.append(f"▶️ <b>YouTube Shorts:</b> Başarıyla yüklendi! ({yt_res.get('url')})")
                 if yt_res.get("url"):
                     canli_linkler.append([{"text": "▶️ Shorts'ta Gör", "url": yt_res.get("url")}])
             else:

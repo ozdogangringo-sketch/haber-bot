@@ -7,10 +7,11 @@ OAuth 2.0 Client ID, Secret ve Refresh Token üzerinden kalıcı yetkilendirme s
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
+import random
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -209,6 +210,34 @@ def access_token_al(proje_no: int | None = None) -> str | None:
     return None
 
 
+def _yayin_dakikasi_hesapla(
+    gizlilik: str,
+    ayarlar: dict | None,
+    haberler: list | None,
+    planli_yayin_dakika: int | None,
+) -> int:
+    """HD encode ve Türkçe indeksleme ısınması için YouTube publishAt gecikmesini (dk) belirler."""
+    if gizlilik != "public":
+        return 0
+    if planli_yayin_dakika is not None:
+        return max(0, int(planli_yayin_dakika))
+
+    sosyal = (ayarlar or {}).get("sosyal") or {}
+    if sosyal.get("youtube_isinma_aktif", True) is False:
+        return 0
+
+    acil_esik = int(sosyal.get("youtube_isinma_acil_esik", 9))
+    acil_dk = int(sosyal.get("youtube_isinma_acil_dakika", 10))
+    normal_dk = int(sosyal.get("youtube_isinma_normal_dakika", 25))
+    if haberler:
+        h0 = dict(haberler[0]) if hasattr(haberler[0], "keys") else (haberler[0] or {})
+        onem = int(h0.get("onem_puani") or 0)
+        son_dakika_mi = bool(h0.get("son_dakika"))
+        if onem >= acil_esik or son_dakika_mi:
+            return max(0, acil_dk)
+    return max(0, normal_dk)
+
+
 def shorts_yukle(
     video_yolu: str | Path,
     baslik: str,
@@ -217,6 +246,7 @@ def shorts_yukle(
     gizlilik: str = "public",
     ayarlar: dict | None = None,
     haberler: list | None = None,
+    planli_yayin_dakika: int | None = None,
 ) -> dict[str, Any]:
     """
     1080x1920 MP4 videosunu YouTube Shorts olarak yükler ve yayınlar.
@@ -264,6 +294,29 @@ def shorts_yukle(
     default_tags = ["Shorts", "Daily Brief", "Haber", "Borsa", "Gündem", "Son Dakika"]
     tags = list(set((etiketler or []) + default_tags))
 
+    plan_dk = _yayin_dakikasi_hesapla(gizlilik, ayarlar, haberler, planli_yayin_dakika)
+    status_payload: dict[str, Any] = {
+        "privacyStatus": gizlilik,
+        "selfDeclaredMadeForKids": False,
+    }
+    publish_at_iso = ""
+    publish_at_tsi = ""
+    if plan_dk > 0 and gizlilik == "public":
+        hedef_utc = datetime.now(timezone.utc) + timedelta(
+            minutes=plan_dk,
+            seconds=random.randint(7, 53),
+        )
+        publish_at_iso = hedef_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        publish_at_tsi = (hedef_utc + timedelta(hours=3)).strftime("%H:%M")
+        status_payload["privacyStatus"] = "private"
+        status_payload["publishAt"] = publish_at_iso
+        log.info(
+            "YouTube Shorts HD ısınma planlandı: %s TSİ (%d dk sonra, %s)",
+            publish_at_tsi,
+            plan_dk,
+            publish_at_iso,
+        )
+
     meta_payload = {
         "snippet": {
             "title": temiz_baslik[:100],
@@ -272,10 +325,7 @@ def shorts_yukle(
             "categoryId": "25",  # News & Politics
             "defaultLanguage": "tr",
         },
-        "status": {
-            "privacyStatus": gizlilik,
-            "selfDeclaredMadeForKids": False,
-        },
+        "status": status_payload,
     }
 
     # Proje öncelik sırası: Bugün 5'ten fazla video yüklendiyse 2. projeyi ilk sıraya al
@@ -340,6 +390,8 @@ def shorts_yukle(
                     "url": video_link,
                     "yanit": veri,
                     "proje": p["proje_no"],
+                    "publish_at": publish_at_iso,
+                    "publish_at_tsi": publish_at_tsi,
                 }
             else:
                 log.error("YouTube video yükleme başarısız (%s): %s", r_up.status_code, r_up.text)

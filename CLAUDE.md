@@ -395,6 +395,18 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 9 ARALIK 2026 — YOUTUBE HD ISINMA (`publishAt`), THREADS TOKEN ATLAMA, KLİŞE YASAĞI & KANCA SESSİZLİĞİ
+
+- **YouTube Shorts HD Encode & Türkçe İndeksleme Isınması (`src/youtube.py`, `scripts/onay_isle.py`, `config.yaml`):**
+  * `youtube.shorts_yukle` (`_yayin_dakikasi_hesapla`) artık `sosyal.youtube_isinma_aktif: true` iken `public` Shorts yüklemelerini geçici `privacyStatus: "private"` + UTC `publishAt` (`+7..53 sn` rastgele jitter) ile planlıyor: **9–10 puan acil / son dakika** haberlerde **`+10 dk`**, **normal (≤ 8 puan)** haberlerde **`+25 dk`** (tüm eşik ve süreler `config.yaml`'da ayarlanabilir).
+  * Ek kota harcamaz (aynı resumable upload isteği); `onay_isle.py` (hem `_is_youtube` hem `kanal_telafi_et`) canlı Telegram durumunu ve özet notunu `⏰ YouTube Shorts planlandı (HH:MM TSİ • HD Isınma)` biçiminde gösterir.
+- **Threads Süresi Dolmuş Token Sessiz Atlama (`src/threads.py`, `scripts/onay_isle.py`, `scripts/piyasa_otomatik.py`):**
+  * Ortak yardımcı `threads.token_suresi_doldu_mu(e)` (`Session has expired`, `Error validating access token`, `Invalid OAuth access token`) yakalandığında Telegram'da yanıltıcı `❌ Hata` / başarısız telafi düğmesi çıkarılmaz; `⏭️ Threads atlandı (Token Yenilenmeli)` bildirimi düşülür ve diğer kanallar kesintisiz devam eder.
+- **Instagram/Threads `ig_caption` Klişe Yasağı (`src/generate_text.py`):**
+  * `PROMPT` içine `"...biliyor musunuz?"`, `"...duymuş muydunuz?"`, `"İşte detaylar..."`, `"Detaylar haberimizde"`, `"Peki bu ne anlama geliyor?"` klişe açılış/kapanış yasağı eklendi.
+- **Kapak Kancası (`kanca`) Yalnızca Görselde Kalır (`src/ses.py`, `config.yaml`, `src/generate_text.py`):**
+  * Kullanıcı kararıyla `seslendirme.kanca_okunsun: false` yapıldı; kapaktaki `kanca` görselde kalır ama ElevenLabs/Fish Audio seslendirmesi yalnızca temiz `ig_baslik + slayt_ozet` okur.
+
 ### ✅ 8 ARALIK 2026 — FOTOĞRAF PİKSELLENMESİ & 3× KESKİNLEŞTİRME DÜZELTMESİ (`#816167` SEÇİL ERZAN)
 
 - **Kök neden 1 (`Image.copy()` + 3× `UnsharpMask`):** `slaytlar.son_dakika_uret` içinde `ham_arkaplan.copy()` çağrısı PIL'in özel Python attribute'u olan `_arkaplan_islendi`yi sildiği için `make_image.story_haber`, `1080×1920` arka planı **ikinci kez** `fotograftan_arkaplan`'a sokuyordu (2× perde + 2× yansıma + `_gorseli_indir`'deki ön keskinleştirme dâhil toplam **3× `UnsharpMask(110%/105%/105%)`**). Yüz bölgesi kenar varyansı (`edge_var`) `592.7`'den **`5.649–5.809`**'a (~10 kat) fırlayıp insan yüzünü kareli mozaike çeviriyordu.

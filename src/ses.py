@@ -498,7 +498,7 @@ def slayt_metinleri(haberler: List[Any], ayarlar: Optional[Dict[str, Any]], slay
         for i in range(min(len(haberler), slayt_sayisi)):
             metinler[i] = cumle(_slayt_metni(haberler[i], "ig_baslik", ayarlar))
         return metinler
-    kanca_acilis = _kanca_varsa_oku(haberler[0], ayarlar)
+    kanca_acilis = _kanca_varsa_oku(haberler[0], ayarlar) if bool(_ayar(ayarlar, "kanca_okunsun", False)) else ""
     metinler[0] = cumle(
         kanca_acilis,
         _slayt_metni(haberler[0], "ig_baslik", ayarlar),

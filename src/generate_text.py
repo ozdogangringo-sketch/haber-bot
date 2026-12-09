@@ -225,7 +225,7 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
 - Yüzde İfadeleri: Asla "yüzde 25" veya "yüzde 2,5" diye kelimeyle yazma; her zaman **%25**, **%2,5** şeklinde % simgesiyle ve sayıya bitişik yaz.
 - Para Birimleri: Türk Lirası için TL yerine **₺** simgesini tercih et (örn: **7,76 ₺**, **2,47 ₺**, **90 ₺'yi**, **450 ₺**). Dolar için **1.410 $**, **95 $** veya **$1.410** yaz.
 - Slayt Metinleri (detay_metni, slayt_ozet): Slayt üzerinde dikkat çekmesi gereken en kritik sayıları, kurum/şirket adını veya en can alıcı 1-2 kelimeyi görselde kalın (bold) vurgulanması için **kelime** içine al (örn: **500 milyon dolar**, **TCMB**, **rekor yükseliş**). Markdown yıldızlarını (**) mutlaka eksiksiz aç ve kapat.
-- Sosyal Medya Açıklaması (ig_caption): Instagram ve Threads düz metin olduğu için ig_caption içinde ASLA markdown yıldız (**) KULLANMA. Temiz, akıcı düz metin yaz.
+- Sosyal Medya Açıklaması (ig_caption): Instagram ve Threads düz metin olduğu için ig_caption içinde ASLA markdown yıldız (**) KULLANMA. Temiz, akıcı düz metin yaz. ASLA "...biliyor musunuz?", "...duymuş muydunuz?", "İşte detaylar...", "Detaylar haberimizde" veya "Peki bu ne anlama geliyor?" gibi klişe soru/geçiş kalıpları kullanma; ilk cümlede doğrudan haberin somut etkisi veya çarpıcı gerçeğiyle başla.
 
 ★ KATEGORİYE ÖZEL EDİTORYAL TON (TONE OF VOICE) ★
 - ekonomi: Rakamlar, rasyolar, BİST 100 hisse etkileri, kâr marjı, faiz/dolar dengesi ve piyasa analizi odaklı keskin Bloomberg/FT standardı finans dili.
@@ -317,7 +317,7 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
       İYİ   "Resmi WLTP Menzili: 647 km → 936 km"
       İYİ   "Motorin Ton Fiyatı: 1.257 $ → 1.410 $"
       İYİ   "İş Arama Süresi: 5 saat → 2 dakika 51 saniye"
-- kanca: Kapak görselinin en tepesine ve sesli videonun İLK cümlesine girecek, KAYDIRMAYI DURDURAN 2-5 KELİMELİK MERAK KANCASI.
+- kanca: Kapak görselinin en tepesine girecek (sesli okunmayacak, yalnızca görselde yer alacak), KAYDIRMAYI DURDURAN 2-5 KELİMELİK MERAK KANCASI.
 
   ⚠️ EN BÜYÜK HATA — KURU DİPNOT / BÜROKRASİ ETİKETİ YAZMA:
   Kanca kuru bir arşiv özeti ("OPEC+ KOTASI ERTELENDİ", "BAKANLIK TEFTİŞ BAŞLATTI",
