@@ -120,7 +120,11 @@ class TestOtoYayin724(unittest.TestCase):
             "tur": "sabah",
         }
         satirlar = ses.slayt_metinleri([h_ses], AYARLAR, 2)
-        self.assertTrue(satirlar[0].startswith("Ehliyetine 60 gün el kondu."))
+        # 9 Ara 2026 kararı: kanca_okunsun varsayılan false — kapak kancası sesli okunmaz
+        self.assertTrue(satirlar[0].startswith("Sürücülere yeni trafik düzenlemesi getirildi."))
+        self.assertNotIn("Ehliyetine", satirlar[0])
+        ayar_kanca_acik = {**AYARLAR, "seslendirme": {**AYARLAR["seslendirme"], "kanca_okunsun": True}}
+        self.assertTrue(ses.slayt_metinleri([h_ses], ayar_kanca_acik, 2)[0].startswith("Ehliyetine 60 gün el kondu."))
 
     def test_oto_yayin_kapilari_fail_closed(self):
         con = _db()

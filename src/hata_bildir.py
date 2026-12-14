@@ -128,7 +128,7 @@ KATALOG = [
         "eylem": "tur_tekrar",
     },
     {
-        "desen": r"en az 2 görsel gerekli|görsel.*None|gorsel_url.*None",
+        "desen": r"en az [12] görsel gerekli|görsel.*None|gorsel_url.*None",
         "ne_oldu": "Turun görsel URL'leri eksik, slaytlar yüklenememiş.",
         "neden": "Görseller ImgBB'ye yüklenirken hata olmuş ya da URL'ler veritabanına yazılamamış.",
         "ne_yapilir": "Turu yeniden hazırlamak görselleri sıfırdan üretir.",

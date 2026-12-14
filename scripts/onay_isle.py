@@ -334,7 +334,12 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
     # Görsellerin canlılığını ve Meta uyumluluğunu doğrula, süresi geçmiş/uguu olanları onar
     urller = _urlleri_dogrula_ve_onar(con, ayarlar, haberler, urller)
 
-    if len(urller) < 2 and not (paylas_reels or paylas_tt_video):
+    if not urller:
+        raise RuntimeError(
+            "yayın için en az 1 görsel gerekli, 0 var. "
+            "Tur bozuk görünüyor — /tur ile yenisini kurabilirsin."
+        )
+    if len(urller) < 2 and len(haberler) > 1 and not (paylas_reels or paylas_tt_video):
         raise RuntimeError(
             f"yayın için en az 2 görsel gerekli, {len(urller)} var. "
             f"Tur bozuk görünüyor — /tur ile yenisini kurabilirsin."

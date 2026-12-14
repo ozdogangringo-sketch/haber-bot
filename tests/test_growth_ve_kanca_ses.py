@@ -301,7 +301,7 @@ def test_onay_isle_threads_expired_token_atlaniyor_ve_youtube_planli_raporlaniyo
             haberler,
             9901,
             "Doğukan",
-            kanallar="instagram,threads,youtube",
+            kanallar="ig,threads,youtube",
         )
 
     assert sonucu_yaz_cagrilari, "Telegram sonucu_yaz çağrılmalıydı"
@@ -354,7 +354,7 @@ def test_onay_isle_threads_expired_token_atlaniyor_ve_youtube_planli_raporlaniyo
             haberler,
             9901,
             "Doğukan",
-            kanallar="instagram,threads",
+            kanallar="ig,threads",
         )
 
     assert "⚠️ Threads'e gitmedi: TimeoutError" in sonucu_yaz_cagrilari[-1][0][1]

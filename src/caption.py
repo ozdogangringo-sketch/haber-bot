@@ -252,70 +252,112 @@ def atif_bloku(sonuclar: list[dict]) -> str:
     return "\n".join(satirlar)
 
 
-def son_dakika_caption(
-    haber, sonuclar: list[dict] | None = None,
-    ayarlar: dict | None = None,
-) -> str:
-    """
-    Son dakika ve tekil post açıklaması — Taranabilir Mini Bülten Formatı.
-    """
-    h_dict = dict(haber)
-    sonuclar = sonuclar or []
-    f = (ayarlar or {}).get("icerik_filtresi", {})
-    baslik = (h_dict.get("ig_baslik") or h_dict.get("baslik_orj") or "").strip()
-    govde = (h_dict.get("ig_caption") or "").strip()
-    if not govde or len(govde) < 60:
-        if h_dict.get("detay_metni"):
-            govde = h_dict["detay_metni"].strip()
-        elif h_dict.get("slayt_ozet"):
-            govde = h_dict["slayt_ozet"].strip()
-        elif h_dict.get("ozet_orj"):
-            govde = h_dict["ozet_orj"].strip()
-
-    # Eğer govde daha önce oluşturulmuş tam bir caption ise (örn. veritabanına
-    # son_dakika_caption çıktısı yazılmışsa), içindeki başlık, sana etkisi,
-    # soru, kaynak, atıf ve etiketleri temizleyip yalnızca ana gövdeyi al (mükerrerliği önler).
-    if govde and ("📌" in govde or "💡" in govde or "Kaynak:" in govde):
+def _caption_govde_temizle(ham_govde: str) -> str:
+    """Önceden biçimlendirilmiş caption yeniden okunursa başlık/altbilgi satırlarını ayıklar."""
+    govde = filtre.markdown_temizle(filtre.kacislari_coz((ham_govde or "").strip())).strip()
+    if govde and any(isaret in govde for isaret in ("📌", "💡", "🔎", "🗓️", "Kaynak:")):
         temiz_parcalar = []
         for p in govde.split("\n\n"):
             p_strip = p.strip()
             if not p_strip:
                 continue
-            if p_strip.startswith("🔴") or p_strip.startswith("📌"):
+            if p_strip.startswith(("🔴", "📌", "🗣️", "🔎", "💡", "🗓️", "⏭️", "💬")):
                 continue
-            if p_strip.startswith("💡") or p_strip.startswith("💬"):
-                continue
-            if p_strip.startswith("Kaynak:") or p_strip.startswith("Foto:") or p_strip.startswith("Temsili görseller:"):
+            if p_strip.startswith(("Kaynak:", "Foto:", "Temsili görseller:")):
                 continue
             if all(t.startswith("#") for t in p_strip.split()):
                 continue
             temiz_parcalar.append(p_strip)
         if temiz_parcalar:
             govde = "\n\n".join(temiz_parcalar)
-    # ⚠️ İçi boş övgü caption'a da girmesin — kullanıcı bu metni
-    # kopyalayıp ELLE paylaşıyor. Her alan AYRI eleniyor: `sana_etkisi`
-    # boşsa `neden_onemli` hâlâ bilgi taşıyor olabilir.
-    sana_etkisi = (dogrula.ovguyu_ele((h_dict.get("sana_etkisi") or "").strip())
-                   or dogrula.ovguyu_ele((h_dict.get("neden_onemli") or "").strip()))
+    return govde
+
+
+def _son_dakika_sinirla(
+    ust_parcalar: list[str],
+    govde: str,
+    ek_parcalar: list[str],
+    kuyruk_parcalar: list[str],
+    azami: int = AZAMI_KARAKTER,
+) -> str:
+    """Kaynak/atıf/hashtag kuyruğunu korumak için ek blokları ve gerekirse gövdeyi sınıra uydurur."""
+    def _birlestir(g: str, ekler: list[str]) -> str:
+        parcalar = [*ust_parcalar]
+        if g:
+            parcalar.append(g)
+        parcalar.extend(ekler)
+        parcalar.extend(kuyruk_parcalar)
+        return filtre.markdown_temizle("\n\n".join(p for p in parcalar if p).strip())
+
+    mevcut_ekler = list(ek_parcalar)
+    metin = _birlestir(govde, mevcut_ekler)
+    while len(metin) > azami and mevcut_ekler:
+        mevcut_ekler.pop()
+        metin = _birlestir(govde, mevcut_ekler)
+
+    if len(metin) > azami and govde:
+        sabit = _birlestir("", mevcut_ekler)
+        pay = max(0, azami - len(sabit) - 4)
+        if pay > 40:
+            kirpilmis = govde[:pay].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+            metin = _birlestir(kirpilmis, mevcut_ekler)
+        else:
+            metin = _birlestir("", mevcut_ekler)
+    return metin[:azami].strip()
+
+
+def son_dakika_caption(
+    haber, sonuclar: list[dict] | None = None,
+    ayarlar: dict | None = None,
+) -> str:
+    """
+    Son dakika ve tekil post açıklaması — Taranabilir Mini Bülten Formatı.
+    Tek sayfa modunda kapakta gösterilmeyen tüm detayları açıklamaya taşır.
+    """
+    h_dict = dict(haber)
+    sonuclar = sonuclar or []
+    f = (ayarlar or {}).get("icerik_filtresi", {})
+    tek_sayfa = bool(((ayarlar or {}).get("genel") or {}).get("haber_tek_sayfa", True))
+    baslik = (h_dict.get("ig_baslik") or h_dict.get("baslik_orj") or "").strip()
+
+    govde = _caption_govde_temizle(h_dict.get("ig_caption") or "")
+    detay_temiz = filtre.markdown_temizle(filtre.kacislari_coz((h_dict.get("detay_metni") or "").strip())).strip()
+    if not govde or len(govde) < 60:
+        if detay_temiz:
+            govde = detay_temiz
+        elif h_dict.get("slayt_ozet"):
+            govde = (h_dict["slayt_ozet"] or "").strip()
+        elif h_dict.get("ozet_orj"):
+            govde = (h_dict["ozet_orj"] or "").strip()
+    elif tek_sayfa and detay_temiz and len(detay_temiz) > max(len(govde) + 80, int(len(govde) * 1.25)):
+        # Eski kısa `ig_caption` + kapsamlı `detay_metni` olan kayıtlarda detay metni açıklamaya taşınır.
+        govde = detay_temiz
+
+    # Doğrulanmış alıntı varsa ve gövdede zaten yer almıyorsa açıklamaya eklenir.
+    alinti_satiri = ""
+    ham_alinti = (h_dict.get("alinti") or "").strip()
+    if tek_sayfa and ham_alinti:
+        kaynak_metin = (h_dict.get("makale_metni") or h_dict.get("ozet_orj") or "").strip()
+        if kaynak_metin and dogrula.alintiyi_denetle(ham_alinti, kaynak_metin):
+            temiz_alinti = filtre.markdown_temizle(ham_alinti).strip(' "\'“”')
+            if temiz_alinti and temiz_alinti[:30].lower() not in govde.lower():
+                sahibi = (h_dict.get("alinti_sahibi") or "").strip()
+                alinti_satiri = f'"{temiz_alinti}"' + (f" — {sahibi}" if sahibi else "")
+
+    se_temiz = dogrula.ovguyu_ele((h_dict.get("sana_etkisi") or "").strip())
+    no_temiz = dogrula.ovguyu_ele((h_dict.get("neden_onemli") or "").strip())
+    snv_temiz = filtre.markdown_temizle(filtre.kacislari_coz((h_dict.get("sirada_ne_var") or "").strip())).strip()
     etkilesim = (h_dict.get("etkilesim_sorusu") or "").strip()
-    vurgu_sayi = (h_dict.get("vurgu_sayi") or "").strip()
-    vurgu_etiket = (h_dict.get("vurgu_etiket") or "").strip()
 
     if f.get("aktif") and f.get("captionda", True):
         kelimeler = f.get("yumusatilacak", [])
         baslik = filtre.metni_yumusat(baslik, kelimeler)
         govde = filtre.metni_yumusat(govde, kelimeler)
-        sana_etkisi = filtre.metni_yumusat(sana_etkisi, kelimeler)
+        alinti_satiri = filtre.metni_yumusat(alinti_satiri, kelimeler)
+        se_temiz = filtre.metni_yumusat(se_temiz, kelimeler)
+        no_temiz = filtre.metni_yumusat(no_temiz, kelimeler)
+        snv_temiz = filtre.metni_yumusat(snv_temiz, kelimeler)
 
-    # ⚠️ TELEGRAM'A DÜŞEN METİN, KULLANICININ ELLE PAYLAŞTIĞI METİNDİR.
-    # 4 Eyl 2026: etiket kuralı önce YALNIZCA videoya uygulandı, çünkü
-    # postun bot tarafından yayınlandığı varsayılmıştı. Kullanıcı
-    # *"telegrama düşen açıklama metnini ben paylaşırken manuel
-    # düzenliyorum"* deyince görüldü ki asıl metin BU. Onay mesajı
-    # 11-12 etiketle gidiyordu ve ilk beşi jenerikti; kullanıcı her
-    # postta o beşini elle siliyordu — üç yayında da birebir aynı
-    # düzeltmeyi yapmış (gündem/haber/türkiye/sondakika/gününhaberleri
-    # atılmış, habere özel etiketler bırakılmış).
     etiketler = etiketleri_sec([h_dict], kanal="instagram", ayarlar=ayarlar)
 
     # "SON DAKİKA" ibaresi yalnızca gerçekten olağanüstü olaylarda (9+ puan)
@@ -323,17 +365,27 @@ def son_dakika_caption(
                     .get("son_dakika_etiket_esigi", 9))
     son_dakika_mi = (h_dict.get("onem_puani") or 0) >= etiket_esigi
 
-    parcalar = []
+    ust_parcalar = []
     if son_dakika_mi:
-        parcalar.append("🔴 SON DAKİKA")
+        ust_parcalar.append("🔴 SON DAKİKA")
+    ust_parcalar.append(f"📌 {baslik}")
 
-    parcalar.append(f"📌 {baslik}")
-
-    if govde:
-        parcalar.append(govde)
-
-    if sana_etkisi:
-        parcalar.append(f"💡 {sana_etkisi}")
+    ek_parcalar = []
+    if alinti_satiri:
+        ek_parcalar.append(f"🗣️ {alinti_satiri}")
+    if tek_sayfa:
+        if se_temiz:
+            ek_parcalar.append(f"💡 {se_temiz}")
+            if no_temiz and no_temiz.lower() != se_temiz.lower() and no_temiz.lower() not in govde.lower():
+                ek_parcalar.append(f"🔎 Neden Önemli: {no_temiz}")
+        elif no_temiz and no_temiz.lower() not in govde.lower():
+            ek_parcalar.append(f"💡 {no_temiz}")
+        if snv_temiz and snv_temiz.lower() not in govde.lower():
+            ek_parcalar.append(f"🗓️ Sırada: {snv_temiz}")
+    else:
+        tek_etki = se_temiz or no_temiz
+        if tek_etki:
+            ek_parcalar.append(f"💡 {tek_etki}")
 
     if etkilesim:
         soru = etkilesim.strip()
@@ -341,20 +393,20 @@ def son_dakika_caption(
             soru = soru[0].upper() + soru[1:]
             if not soru.endswith(("?", "!", ".")):
                 soru += "?"
-            parcalar.append(f"💬 {soru}")
+            ek_parcalar.append(f"💬 {soru}")
 
+    kuyruk_parcalar = []
     kaynak_adi = kaynak_gosterim_adi(h_dict.get("kaynak", ""), ayarlar or {})
     if kaynak_adi:
-        parcalar.append(f"Kaynak: {kaynak_adi}")
+        kuyruk_parcalar.append(f"Kaynak: {kaynak_adi}")
 
     atif = atif_bloku(sonuclar)
     if atif:
-        parcalar.append(atif)
+        kuyruk_parcalar.append(atif)
     if etiketler:
-        parcalar.append(" ".join(f"#{e}" for e in etiketler))
+        kuyruk_parcalar.append(" ".join(f"#{e}" for e in etiketler))
 
-    metin = "\n\n".join(p for p in parcalar if p).strip()
-    return filtre.markdown_temizle(metin)[:AZAMI_KARAKTER]
+    return _son_dakika_sinirla(ust_parcalar, govde, ek_parcalar, kuyruk_parcalar)
 
 
 # Threads'in gönderi sınırı. Instagram'ın 2200'ü buraya SIĞMIYOR.
@@ -774,7 +826,7 @@ def twitter_zincir_metinleri(
         detay = (ilk_h.get("detay_metni") or ilk_h.get("ig_caption") or "").strip()
         paragraflar = [p.strip() for p in detay.split("\n\n") if len(p.strip()) > 20]
 
-        hedef_adet = max(1, len(urller) - 1) if urller else max(1, len(paragraflar))
+        hedef_adet = max(1, len(urller) - 1) if (urller and len(urller) > 1) else max(1, len(paragraflar))
         for idx in range(hedef_adet):
             if idx < len(paragraflar):
                 p = paragraflar[idx]

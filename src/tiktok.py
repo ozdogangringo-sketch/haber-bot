@@ -294,7 +294,7 @@ def foto_carousel_yukle(
             },
             "source_info": {
                 "source": "PULL_FROM_URL",
-                "photo_cover_index": 1,
+                "photo_cover_index": 0 if len(gecerli_urller) == 1 else 1,
                 "photo_images": gecerli_urller,
             },
         }
@@ -345,7 +345,7 @@ def foto_carousel_yukle(
                 },
                 "source_info": {
                     "source": "PULL_FROM_URL",
-                    "photo_cover_index": 1,
+                    "photo_cover_index": 0 if len(gecerli_urller) == 1 else 1,
                     "photo_images": gecerli_urller,
                 },
             }

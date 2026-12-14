@@ -603,7 +603,19 @@ def slaytlari_gonder(
         oge["parse_mode"] = "HTML"
         medya.append(oge)
 
+    tek_gorsel = (len(gorsel_urlleri) == 1)
     try:
+        if tek_gorsel:
+            tek_oge = medya[0]
+            tek_video = (tek_oge.get("type") == "video")
+            tek_metot = "sendVideo" if tek_video else "sendPhoto"
+            tek_alan = "video" if tek_video else "photo"
+            sonuc = _istek(
+                tek_metot,
+                chat_id=_sohbet_id(),
+                **{tek_alan: gorsel_urlleri[0], "caption": tek_oge["caption"], "parse_mode": "HTML"},
+            )
+            return [sonuc["message_id"]]
         sonuc = _istek("sendMediaGroup", chat_id=_sohbet_id(), media=medya)
         return [m["message_id"] for m in sonuc]
     except Exception as e:
@@ -674,15 +686,34 @@ def slaytlari_gonder(
                         log.warning("görsel temin edilemedi: %s", url)
 
                 if files and len(multipart_medya) == len(gorsel_urlleri):
-                    url_api = TABAN.format(jeton=_jeton(), metot="sendMediaGroup")
-                    data = {"chat_id": _sohbet_id(), "media": json.dumps(multipart_medya)}
-                    res = requests.post(url_api, data=data, files=files, timeout=90)
-                    res_json = res.json() if res.content else {}
-                    if res_json.get("ok"):
-                        log.info("Telegram albümü doğrudan multipart ile başarıyla gönderildi.")
-                        return [m["message_id"] for m in res_json["result"]]
+                    if tek_gorsel:
+                        tek_oge = multipart_medya[0]
+                        tek_video = (tek_oge.get("type") == "video")
+                        tek_metot = "sendVideo" if tek_video else "sendPhoto"
+                        tek_alan = "video" if tek_video else "photo"
+                        url_api = TABAN.format(jeton=_jeton(), metot=tek_metot)
+                        data = {
+                            "chat_id": _sohbet_id(),
+                            "caption": tek_oge.get("caption", ""),
+                            "parse_mode": "HTML",
+                        }
+                        tek_dosya = next(iter(files.values()))
+                        res = requests.post(url_api, data=data, files={tek_alan: tek_dosya}, timeout=90)
+                        res_json = res.json() if res.content else {}
+                        if res_json.get("ok"):
+                            log.info("Telegram tek slayt doğrudan multipart ile gönderildi.")
+                            return [res_json["result"]["message_id"]]
+                        log.warning("Telegram tek slayt multipart yükleme başarısız: %s", res_json)
                     else:
-                        log.warning("Telegram multipart yükleme başarısız: %s", res_json)
+                        url_api = TABAN.format(jeton=_jeton(), metot="sendMediaGroup")
+                        data = {"chat_id": _sohbet_id(), "media": json.dumps(multipart_medya)}
+                        res = requests.post(url_api, data=data, files=files, timeout=90)
+                        res_json = res.json() if res.content else {}
+                        if res_json.get("ok"):
+                            log.info("Telegram albümü doğrudan multipart ile başarıyla gönderildi.")
+                            return [m["message_id"] for m in res_json["result"]]
+                        else:
+                            log.warning("Telegram multipart yükleme başarısız: %s", res_json)
             finally:
                 for fh in file_handles:
                     try:
@@ -729,6 +760,18 @@ def yerel_albom_gonder(
             })
 
         if not media:
+            return []
+
+        if len(media) == 1:
+            url_api = TABAN.format(jeton=_jeton(), metot="sendPhoto")
+            data = {"chat_id": _sohbet_id(), "caption": media[0].get("caption", "")}
+            tek_dosya = next(iter(files.values()))
+            res = requests.post(url_api, data=data, files={"photo": tek_dosya}, timeout=90)
+            veri = res.json() if res.content else {}
+            if veri.get("ok"):
+                log.info("Yerel tek 9:16 slayt Telegram'a iletildi.")
+                return [veri["result"]["message_id"]]
+            log.warning("Yerel tek slayt gönderilemedi: %s", veri)
             return []
 
         url_api = TABAN.format(jeton=_jeton(), metot="sendMediaGroup")

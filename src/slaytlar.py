@@ -1551,71 +1551,17 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
             else:
                 log.info("Veri kartı başlıkta/özette zaten var, atlandı #%s", _alan(haber, "id"))
 
-    # ig_caption ve detay metinleri (görsel OCR güvenliği için tüm detay alanları sansürlenir)
-    detay = _metni_filtrele(
-        (_alan(haber, "detay_metni")
-         or _alan(haber, "ig_caption")
-         or _alan(haber, "slayt_ozet")
-         or _alan(haber, "ozet_orj")),
-        ayarlar,
-    )
-
+    # --- %100 SAF NATIVE 9:16 (1080x1920) ÜRETİM ---
+    tek_sayfa = bool((ayarlar.get("genel") or {}).get("haber_tek_sayfa", True))
     etiket_esigi = ayarlar["genel"].get("son_dakika_etiket_esigi", 9)
     son_dakika_mi = (haber["onem_puani"] or 0) >= etiket_esigi
 
-    vurgu = None
-    ham_vurgu = _alan(haber, "vurgu_sayi")
-    if ham_vurgu:
-        baslik_metni = haber["ig_baslik"] or haber["baslik_orj"] or ""
-        if dogrula._sayilar(ham_vurgu) & dogrula._sayilar(baslik_metni):
-            log.info("vurgu rakamı başlıkta zaten var, atlandı #%s", haber["id"])
-        elif _yil_ya_da_tarih_mi(ham_vurgu):
-            log.info("vurgu rakamı yıl/tarih (%s), atlandı #%s",
-                     ham_vurgu, haber["id"])
-        else:
-            _zayif = dogrula.vurgu_zayif_mi(
-                ham_vurgu, _alan(haber, "vurgu_etiket"))
-            if _zayif:
-                log.info("vurgu zayıf (%s): %r / %r, atlandı #%s",
-                         _zayif, ham_vurgu, _alan(haber, "vurgu_etiket"),
-                         haber["id"])
-            else:
-                vurgu = (ham_vurgu, _metni_filtrele(_alan(haber, "vurgu_etiket"), ayarlar))
-
-    alinti = None
-    ham_alinti = _alan(haber, "alinti")
-    if ham_alinti:
-        kaynak = _alan(haber, "makale_metni") or _alan(haber, "ozet_orj")
-        if dogrula.alintiyi_denetle(ham_alinti, kaynak):
-            alinti = (_metni_filtrele(ham_alinti, ayarlar), _alan(haber, "alinti_sahibi"))
-        else:
-            log.warning("alıntı kaynakta doğrulanamadı, atlandı #%s", haber["id"])
-
-    trend_karti = None
-    try:
-        from src import sparkline
-        trend_karti = sparkline.haber_icin_trend_karti(haber)
-    except Exception as e:
-        log.warning("trend kartı üretilemedi: %s", e)
-
-    sayfalar = make_image.detay_sayfalara_bol(
-        detay, ayarlar,
-        vurgu=vurgu,
-        alinti=alinti,
-        neden_onemli=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "neden_onemli")), ayarlar),
-        sirada_ne_var=_metni_filtrele(_alan(haber, "sirada_ne_var"), ayarlar),
-        trend_karti=trend_karti,
-        sana_etkisi=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "sana_etkisi")), ayarlar),
-        etkilesim_sorusu=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "etkilesim_sorusu")), ayarlar),
-    )
-
-    # --- %100 SAF NATIVE 9:16 (1080x1920) ÜRETİM (4:5 tamamen kaldırıldı) ---
     # Slayt 1: 1080x1920 Native Kapak Slaytı (Spor Kadro için Armalı Maç Günü Kapağı)
     gorsel_kapak = None
     if _alan(haber, "detay_sablonu") == "spor_kadro":
         try:
             from src import sablonlar
-            toplam_slayt_sayisi = 1 + (1 if bool(_alan(haber, "detay_sablonu")) else 0) + min(len(sayfalar), 1)
+            toplam_slayt_sayisi = 1 if tek_sayfa else (1 + (1 if bool(_alan(haber, "detay_sablonu")) else 0) + 1)
             gorsel_kapak = sablonlar.ozel_kapak_slayti_uret(
                 dict(haber),
                 ayarlar,
@@ -1646,77 +1592,133 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
     yol_kapak = make_image.CIKTI_KLASORU / f"story-{haber['id']}.jpg"
     gorsel_kapak.save(yol_kapak, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
 
-    # Slayt 2 & 3: 1080x1920 Native Detay & Analiz Slaytları (+ Dinamik Özel Şablonlar)
+    # Slayt 2 & 3 (Çok Sayfalı Detay Yapısı — config.yaml -> genel.haber_tek_sayfa: false ile geri açılabilir)
     story_detay_yollari = []
-    kaynak_adi = make_image.kaynak_gosterim_adi(haber["kaynak"], ayarlar)
-    detay_arkaplan = (ham_arkaplan.copy() if katman in FOTOGRAFLI_KATMANLAR else None)
-    arsiv_mi = (katman in ARSIV_KATMANLARI)
+    if not tek_sayfa:
+        # ig_caption ve detay metinleri (görsel OCR güvenliği için tüm detay alanları sansürlenir)
+        detay = _metni_filtrele(
+            (_alan(haber, "detay_metni")
+             or _alan(haber, "ig_caption")
+             or _alan(haber, "slayt_ozet")
+             or _alan(haber, "ozet_orj")),
+            ayarlar,
+        )
 
-    # A) Habere Özel İnfografik Şablon (spor_kadro, hava_durumu, karsilastirma, rehber_adim, sirali_liste)
-    ozel_slayt = None
-    metin_sayfalari = sayfalar[:1] if _alan(haber, "detay_sablonu") == "spor_kadro" else sayfalar[:2]
-    toplam_genel_sayfa = 1 + 1 + len(metin_sayfalari)
+        vurgu = None
+        ham_vurgu = _alan(haber, "vurgu_sayi")
+        if ham_vurgu:
+            baslik_metni = haber["ig_baslik"] or haber["baslik_orj"] or ""
+            if dogrula._sayilar(ham_vurgu) & dogrula._sayilar(baslik_metni):
+                log.info("vurgu rakamı başlıkta zaten var, atlandı #%s", haber["id"])
+            elif _yil_ya_da_tarih_mi(ham_vurgu):
+                log.info("vurgu rakamı yıl/tarih (%s), atlandı #%s",
+                         ham_vurgu, haber["id"])
+            else:
+                _zayif = dogrula.vurgu_zayif_mi(
+                    ham_vurgu, _alan(haber, "vurgu_etiket"))
+                if _zayif:
+                    log.info("vurgu zayıf (%s): %r / %r, atlandı #%s",
+                             _zayif, ham_vurgu, _alan(haber, "vurgu_etiket"),
+                             haber["id"])
+                else:
+                    vurgu = (ham_vurgu, _metni_filtrele(_alan(haber, "vurgu_etiket"), ayarlar))
 
-    try:
-        from src import sablonlar
-        if _alan(haber, "detay_sablonu") and _alan(haber, "detay_sablonu") != "standart":
-            ozel_slayt = sablonlar.ozel_detay_slayti_uret(
-                dict(haber),
-                ayarlar,
-                kaynak=kaynak_adi,
-                arkaplan=detay_arkaplan.copy() if detay_arkaplan is not None else None,
-                sayfa=2,
-                toplam_sayfa=toplam_genel_sayfa,
-                arsiv_ibaresi=arsiv_mi,
-            )
-    except Exception as e:
-        log.warning("Özel detay şablonu üretilemedi #%s: %s", haber["id"], e)
+        alinti = None
+        ham_alinti = _alan(haber, "alinti")
+        if ham_alinti:
+            kaynak = _alan(haber, "makale_metni") or _alan(haber, "ozet_orj")
+            if dogrula.alintiyi_denetle(ham_alinti, kaynak):
+                alinti = (_metni_filtrele(ham_alinti, ayarlar), _alan(haber, "alinti_sahibi"))
+            else:
+                log.warning("alıntı kaynakta doğrulanamadı, atlandı #%s", haber["id"])
 
-    if ozel_slayt is not None:
-        sablon_yol = make_image.CIKTI_KLASORU / f"story-{haber['id']}-detay-sablon.jpg"
-        ozel_slayt.save(sablon_yol, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
-        story_detay_yollari.append(sablon_yol)
-        # Özel infografik slaytı 2. slayt olduğunda metin slaytları 3. slayttan başlar
-        for i, satirlar in enumerate(metin_sayfalari, start=3):
-            story_d = make_image.story_detay(
-                _slayt_metni(haber, "ig_baslik", ayarlar),
-                detay,
-                kaynak_adi,
-                ayarlar,
-                arkaplan=(detay_arkaplan.copy() if detay_arkaplan is not None else None),
-                kategori=haber["kategori"] or "turkiye",
-                son_dakika=False,
-                ulke_kodu=_alan(haber, "ulke_kodu") or None,
-                ulke_adi=_alan(haber, "ulke_adi") or None,
-                satirlar=satirlar,
-                sayfa=i,
-                toplam_sayfa=toplam_genel_sayfa,
-                arsiv_ibaresi=arsiv_mi,
-            )
-            s_detay_yol = make_image.CIKTI_KLASORU / f"story-{haber['id']}-detay-{i}.jpg"
-            story_d.save(s_detay_yol, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
-            story_detay_yollari.append(s_detay_yol)
-    else:
-        for i, satirlar in enumerate(sayfalar, start=1):
-            story_d = make_image.story_detay(
-                _slayt_metni(haber, "ig_baslik", ayarlar),
-                detay,
-                kaynak_adi,
-                ayarlar,
-                arkaplan=(detay_arkaplan.copy() if detay_arkaplan is not None else None),
-                kategori=haber["kategori"] or "turkiye",
-                son_dakika=son_dakika_mi and i == 1,
-                ulke_kodu=_alan(haber, "ulke_kodu") or None,
-                ulke_adi=_alan(haber, "ulke_adi") or None,
-                satirlar=satirlar,
-                sayfa=i,
-                toplam_sayfa=len(sayfalar),
-                arsiv_ibaresi=arsiv_mi,
-            )
-            ek = "" if len(sayfalar) == 1 else f"-{i}"
-            s_detay_yol = make_image.CIKTI_KLASORU / f"story-{haber['id']}-detay{ek}.jpg"
-            story_d.save(s_detay_yol, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
-            story_detay_yollari.append(s_detay_yol)
+        trend_karti = None
+        try:
+            from src import sparkline
+            trend_karti = sparkline.haber_icin_trend_karti(haber)
+        except Exception as e:
+            log.warning("trend kartı üretilemedi: %s", e)
+
+        sayfalar = make_image.detay_sayfalara_bol(
+            detay, ayarlar,
+            vurgu=vurgu,
+            alinti=alinti,
+            neden_onemli=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "neden_onemli")), ayarlar),
+            sirada_ne_var=_metni_filtrele(_alan(haber, "sirada_ne_var"), ayarlar),
+            trend_karti=trend_karti,
+            sana_etkisi=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "sana_etkisi")), ayarlar),
+            etkilesim_sorusu=_metni_filtrele(dogrula.ovguyu_ele(_alan(haber, "etkilesim_sorusu")), ayarlar),
+        )
+
+        kaynak_adi = make_image.kaynak_gosterim_adi(haber["kaynak"], ayarlar)
+        detay_arkaplan = (ham_arkaplan.copy() if katman in FOTOGRAFLI_KATMANLAR else None)
+        arsiv_mi = (katman in ARSIV_KATMANLARI)
+
+        # A) Habere Özel İnfografik Şablon (spor_kadro, hava_durumu, karsilastirma, rehber_adim, sirali_liste)
+        ozel_slayt = None
+        metin_sayfalari = sayfalar[:1] if _alan(haber, "detay_sablonu") == "spor_kadro" else sayfalar[:2]
+        toplam_genel_sayfa = 1 + 1 + len(metin_sayfalari)
+
+        try:
+            from src import sablonlar
+            if _alan(haber, "detay_sablonu") and _alan(haber, "detay_sablonu") != "standart":
+                ozel_slayt = sablonlar.ozel_detay_slayti_uret(
+                    dict(haber),
+                    ayarlar,
+                    kaynak=kaynak_adi,
+                    arkaplan=detay_arkaplan.copy() if detay_arkaplan is not None else None,
+                    sayfa=2,
+                    toplam_sayfa=toplam_genel_sayfa,
+                    arsiv_ibaresi=arsiv_mi,
+                )
+        except Exception as e:
+            log.warning("Özel detay şablonu üretilemedi #%s: %s", haber["id"], e)
+
+        if ozel_slayt is not None:
+            sablon_yol = make_image.CIKTI_KLASORU / f"story-{haber['id']}-detay-sablon.jpg"
+            ozel_slayt.save(sablon_yol, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
+            story_detay_yollari.append(sablon_yol)
+            # Özel infografik slaytı 2. slayt olduğunda metin slaytları 3. slayttan başlar
+            for i, satirlar in enumerate(metin_sayfalari, start=3):
+                story_d = make_image.story_detay(
+                    _slayt_metni(haber, "ig_baslik", ayarlar),
+                    detay,
+                    kaynak_adi,
+                    ayarlar,
+                    arkaplan=(detay_arkaplan.copy() if detay_arkaplan is not None else None),
+                    kategori=haber["kategori"] or "turkiye",
+                    son_dakika=False,
+                    ulke_kodu=_alan(haber, "ulke_kodu") or None,
+                    ulke_adi=_alan(haber, "ulke_adi") or None,
+                    satirlar=satirlar,
+                    sayfa=i,
+                    toplam_sayfa=toplam_genel_sayfa,
+                    arsiv_ibaresi=arsiv_mi,
+                )
+                s_detay_yol = make_image.CIKTI_KLASORU / f"story-{haber['id']}-detay-{i}.jpg"
+                story_d.save(s_detay_yol, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
+                story_detay_yollari.append(s_detay_yol)
+        else:
+            for i, satirlar in enumerate(sayfalar, start=1):
+                story_d = make_image.story_detay(
+                    _slayt_metni(haber, "ig_baslik", ayarlar),
+                    detay,
+                    kaynak_adi,
+                    ayarlar,
+                    arkaplan=(detay_arkaplan.copy() if detay_arkaplan is not None else None),
+                    kategori=haber["kategori"] or "turkiye",
+                    son_dakika=son_dakika_mi and i == 1,
+                    ulke_kodu=_alan(haber, "ulke_kodu") or None,
+                    ulke_adi=_alan(haber, "ulke_adi") or None,
+                    satirlar=satirlar,
+                    sayfa=i,
+                    toplam_sayfa=len(sayfalar),
+                    arsiv_ibaresi=arsiv_mi,
+                )
+                ek = "" if len(sayfalar) == 1 else f"-{i}"
+                s_detay_yol = make_image.CIKTI_KLASORU / f"story-{haber['id']}-detay{ek}.jpg"
+                story_d.save(s_detay_yol, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)
+                story_detay_yollari.append(s_detay_yol)
 
     log.info("son dakika %%100 native 9:16 slaytları üretildi #%s [%s + %d detay]",
              haber["id"], katman, len(story_detay_yollari))

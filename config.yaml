@@ -169,6 +169,11 @@ genel:
   # çıkıyor, sadece kırmızı "SON DAKİKA" ibaresi olmuyor.
   son_dakika_etiket_esigi: 9
 
+  # Tekil ve son dakika haberleri yalnızca tek kapak sayfası olarak üretilir;
+  # haberin ayrıntıları Instagram/sosyal medya açıklamasına (caption) yazılır.
+  # Çok sayfalı detay slaytı yapısına dönmek için `false` yapman yeterli (yapı silinmedi).
+  haber_tek_sayfa: true
+
   # ----------------------------------------------------------------
   # PAYLAŞILABİLİRLİK MUAFİYETİ (18 Eyl 2026, kullanıcı isteği)
   # ----------------------------------------------------------------

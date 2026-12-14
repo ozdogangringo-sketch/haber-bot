@@ -394,7 +394,7 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
         İYİ   "128,1 milyar ₺" / "işlem hacmi"
         İYİ   "12" / "alıkonulan gemi"
 - alinti / alinti_sahibi: Haberde geçen doğrudan söz (en fazla 18 kelime, tırnaksız) ve sahibi. Kaynakta kelimesi kelimesine geçmeli.
-- ig_caption: Haberin tüm detaylarını, arka planını ve nedenlerini anlatan 3-5 cümlelik ferah, akıcı ve bilgilendirici bülten açıklaması. Paragrafları ferah tut, okuyucunun konuyu tam anlamasını sağla. Asla markdown yıldız (**) kullanma. Kaynak adı yazma.
+- ig_caption: Görseller artık tek sayfa olduğu için haberin TÜM DETAYLARINI, arka planını, sayılarını, taraflarını ve nedenlerini taşıyan 2-3 FERAH PARAGRAFLIK (90-150 kelime, paragraflar arasında boş satır bırak) eksiksiz bülten açıklaması yaz. İlk cümleyle doğrudan somut etkiye gir; başlıktaki ve slayt özetindeki ifadeyi aynen tekrarlama, okurun konuyu tamamen açıklamadan öğrenebilmesini sağla. Asla markdown yıldız (**) kullanma. Kaynak adı yazma.
 - ig_hashtag: 5-8 adet konuyla ilgili Türkçe etiket, '#' işareti OLMADAN.
 - gorsel_ozne_tipi: Bu haberin fotoğrafında NE görünmeli? Sırayla dene, İLK tutanı seç:
     "urun"  = Haber somut bir ürün, araç, uçak, gemi veya yapının KENDİSİ hakkında (HÜRJET, iPhone 16, Marmaray, FİLOJET feribotu).

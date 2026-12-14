@@ -395,6 +395,18 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 11 ARALIK 2026 — TEK SAYFA HABER MODU & DETAYLI AÇIKLAMA (`config.yaml` → `haber_tek_sayfa: true`)
+
+- **Tek Sayfa Kapak Üretimi & Geri Dönüş Anahtarı (`config.yaml`, `src/slaytlar.py`):**
+  * `config.yaml → genel.haber_tek_sayfa: true` (varsayılan açık) olduğunda `slaytlar.son_dakika_uret` yalnızca kapak slaytını (`story-{id}.jpg`) üretir; detay slaytları (`detay_sayfalara_bol`, `story_detay`, `ozel_detay_slayti_uret`) **silinmedi**, yalnızca `if not tek_sayfa:` altında devre dışı bırakıldı (`haber_tek_sayfa: false` yapılarak anında çok sayfalı yapıya dönülebilir).
+  * Ekonomi piyasa bültenleri (`piyasa_otomatik.py`) ve spor kadro/maç sonu kartları (`spor_yonetimi.py`) kendi çok sayfalı yapılarını korur.
+- **Tüm Detaylar Açıklamada (`src/caption.py`, `src/generate_text.py`, `src/ozel_haber.py`):**
+  * `generate_text.PROMPT` ve `ozel_haber.py`, `ig_caption` alanını 2–3 ferah paragraflık (90–150 kelime) detaylı bülten anlatımı olarak ister.
+  * `caption.son_dakika_caption`, kısa `ig_caption` taşıyan mevcut/kuyruktaki haberlerde de kapsamlı `detay_metni` gövdesini devralır; doğrulanmış `alinti`, `sana_etkisi`, `neden_onemli`, `sirada_ne_var`, `etkilesim_sorusu`, `Kaynak`, zorunlu CC BY atfı ve 5 etiketi 2200 karakter sınırında korur. `twitter_zincir_metinleri` 1 kapaklı Threads akışında tüm detay paragraflarını metin halkalarına yayar.
+- **Tek Görsel Yayın Desteği & Değişmeyen Ses (`src/telegram_bot.py`, `scripts/onay_isle.py`, `src/tiktok.py`, `src/hata_bildir.py`):**
+  * `telegram_bot.slaytlari_gonder` ve `yerel_albom_gonder`, 1 görselde Telegram'ın reddettiği `sendMediaGroup` yerine `sendPhoto`/`sendVideo` (+ `WEBPAGE_CURL_FAILED` multipart fallback) kullanır.
+  * `onay_isle.yayinla` tekil haberlerde `len(urller) == 1` onayını serbest bırakır (IG `tekli_post_yayinla` 4:5, FB `/me/photos`, Story, Threads zinciri, YT Shorts, FB Reels, TikTok video fallback); çoklu haber turlarında `len < 2` koruması sürer. `ses.anlatimli_video_uret` değişmedi: tek slayt üzerinde kapak seslendirmesi (`ig_baslik + slayt_ozet`, `kanca` sessiz) + kapanış çağrısını aynı şekilde işler.
+
 ### ✅ 9 ARALIK 2026 — YOUTUBE HD ISINMA (`publishAt`), THREADS TOKEN ATLAMA, KLİŞE YASAĞI & KANCA SESSİZLİĞİ
 
 - **YouTube Shorts HD Encode & Türkçe İndeksleme Isınması (`src/youtube.py`, `scripts/onay_isle.py`, `config.yaml`):**

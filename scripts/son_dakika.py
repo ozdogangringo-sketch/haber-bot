@@ -1441,7 +1441,7 @@ def gece_otomatik_yayinla(con, ayarlar, aday, taze, urller,
 
         # Sabah görmek için: ne yayınlandı, hangi denetimlerden
         # geçti. Beğenilmezse Instagram'dan silinebilir.
-        telegram_bot.slaytlari_gonder(urller, ["Haber", "Ayrıntı"])
+        telegram_bot.slaytlari_gonder(urller, ["Haber"] if len(urller) == 1 else ["Haber", "Ayrıntı"])
         bildirim_id = telegram_bot.mesaj_gonder(
             "🌙 <b>GECE OTOMATİK YAYINLANDI</b>\n\n"
             f"📰 <b>{html.escape(taze['ig_baslik'] or '')}</b>\n\n"
