@@ -260,11 +260,24 @@ genel:
   # false yaparsan gece de insan onayı beklenir (eski davranış).
   gece_otomatik_yayin: false
 
-  # 7/24 Akıllı Otomatik Yayın (30 Kas 2026, kullanıcı kararı):
-  #   - 9+ puanlı haber (K0-K4 + gerçek basın foto + Vision güvenli) anında (2 tane varsa 5 dk arayla)
-  #   - 8 puanlı haber (gizli_oncelik kazananı, 1 adet) 30 dk müdahale süresiyle
-  #   - 3 haber turu boyunca yayın olmazsa en iyi 7 puanlı haber 30 dk süreyle (6 ve altı oto çıkmaz)
+  # Akıllı Otomatik Yayın (15 Ara 2026 erişim optimizasyonu):
+  #   - Günlük oto-yayın kotası: 4 rutin haber (+1 acil 9+ payı => en fazla 5 oto/gün; elle onay serbest)
+  #   - İki rutin oto-yayın arası asgari 3.5 saat boşluk (9+ acil hariç)
+  #   - Gece sükûneti (TR 00:00–08:30): 7-8 rutin oto-yayın durur, yalnızca 9+ acil çıkar
+  #   - Rastgele plan gecikmesi (22–41 dk): robotik sabit dakika imzasını (:51) kırar
+  #   - Konu/kategori yasağı YOK; 8 puan için çoklu kaynak veya güçlü paylaşım çekimi aranır
+  #   - 2 boş tur sonrası 3. turda çoklu kaynaklı/yüksek çekimli 7 puan devreye girer (6 ve altı asla çıkmaz)
+  #   - 12 saatlik bayat havuz kurtarma varsayılan kapalı (oto_havuz_yedek_aktif: false)
   otomatik_yayin_aktif: true
+  oto_gunluk_azami: 4
+  oto_acil_ek_pay: 1
+  oto_min_aralik_saat: 3.5
+  oto_gece_baslangic_saat: 0.0
+  oto_gece_bitis_saat: 8.5
+  oto_plan_min_dakika: 22
+  oto_plan_maks_dakika: 41
+  oto_7p_bos_tur_esigi: 2
+  oto_havuz_yedek_aktif: false
 
   # 4 Büyükler maç önü İlk 11 kadro Carousel'i ve maç sonu sesli Reels + özet bülteni otomatik yayınlansın mı?
   # Haber otomasyonundan tamamen izole çalışır (sayaçları ve kotaları etkilemez).
@@ -1307,12 +1320,12 @@ seslendirme:
   yedek_ses_id: "KediIz7pebzt5TaDHiiZ"  # Alex — derin bariton anlatıcı (1. yedek ses)
   fish_voice_id: "a6d624c6b8de45d2b89eb0da9a691872"  # Mazlum Kiper — tok Türkçe spiker (Fish Audio S2.1 yedek motoru)
   model: "eleven_v4"
-  ayarlar:                              # eleven_v4 doğal spiker ayarı + 1.22x akıcı tempo
+  ayarlar:                              # eleven_v4 doğal spiker ayarı + 1.26x sıkı Reels/Shorts temposu
     stability: 0.5
     similarity_boost: 0.75
     style: 0.0
     use_speaker_boost: true
-    speed: 1.22
+    speed: 1.26
   # ⚠️ YALNIZCA İLK SAYFA SESLENDİRİLİR (5 Ara 2026, kullanıcı kararı).
   # Detay sayfalarının okunması videoları ~52-62 saniyeye çıkarıp izlenmeyi
   # düşürdüğü için tek haberli postlarda yalnızca kapak (kanca+başlık+özet +
@@ -1328,8 +1341,8 @@ seslendirme:
   # Kapaktaki 2-5 kelimelik merak kancası ("kanca") yalnızca görselde kalır; sesli okunmaz.
   kanca_okunsun: false
   tur_kipi: "basliklar"
-  # Son slaytta; önce gerekçe sonra çağrı. "Beğenin" bilerek yok.
-  kapanis_cagrisi: "Gündemi kaçırmak istemiyorsanız takipte kalın."
+  # Son slaytta kısa ve vurucu kapanış çağrısı (~1 sn). "Beğenin" bilerek yok.
+  kapanis_cagrisi: "Takipte kalın."
   # Haber kategorisi / heyecan / ritme göre dinamik fon müziği eşlemesi
   # (5 Ara 2026, kullanıcı ses bankası seçimi — Seçenek 10 hariç).
   muzik_haritasi:

@@ -233,14 +233,14 @@ _ETKILESIM_BONUS_DESEN = re.compile(
 )
 
 _KATEGORI_BONUS = {
-    "turkiye": 0.18,
-    "ekonomi": 0.16,
-    "dunya": 0.14,
-    "spor": 0.12,
-    "teknoloji": 0.11,
+    "turkiye": 0.12,
+    "ekonomi": 0.11,
+    "dunya": 0.10,
+    "spor": 0.09,
+    "teknoloji": 0.09,
     "bilim": 0.08,
     "yasam": 0.06,
-    "kultur": 0.03,
+    "kultur": 0.04,
 }
 
 
@@ -249,8 +249,8 @@ def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> flo
     Aynı tam sayı önem puanı bandındaki (örn. iki ayrı '8') haberleri ince
     hassasiyetle (binde bir küsürat) ayıran gizli öncelik skoru.
 
-    Editörün geçmiş tercihleri (önem + paylaşılabilirlik + çoklu kaynak +
-    cüzdan/hayata dokunan somut olay/rakam + tazelik) esas alınır.
+    Konudan/kategoriden bağımsız olarak çoklu kaynak mutabakatı, paylaşım
+    potansiyeli, somut veri/rakam ve tazelik esas alınır.
     """
     h = dict(haber) if hasattr(haber, "keys") else (haber or {})
     onem = float(h.get("onem_puani") or 0)
@@ -259,8 +259,10 @@ def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> flo
     kategori = (h.get("kategori") or "").lower()
 
     puan = onem
-    puan += max(0.0, paylasim - 5.0) * 0.28
-    puan += min(3, max(0, (mutabakat or 1) - 1)) * 0.22
+    puan += max(0.0, paylasim - 4.0) * 0.35
+    if onem < 9 and 0 < paylasim <= 3:
+        puan -= 0.25
+    puan += min(4, max(0, (mutabakat or 1) - 1)) * 0.32
     puan += _KATEGORI_BONUS.get(kategori, 0.05)
     if re.search(r"\d", baslik):
         puan += 0.18

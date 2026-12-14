@@ -1,0 +1,354 @@
+"""
+tests/test_erisim_optimizasyonu.py — 15 Ara 2026 erişim & keşfet optimizasyonu testleri:
+  1. Günlük oto kota (4 rutin + 1 acil 9+ payı = 5 tavan), spor/ekonomi izolasyonu
+  2. Gece sükûneti (TR 00:00–08:30): rutin 7-8 durur, 9+ acil çıkar
+  3. Asgari yayın aralığı (3.5 saat): rutin 7-8 bekler, 9+ aralıktan muaf; 9+ sonrası aynı turda 8 yığılmaz
+  4. Rastgele plan gecikmesi (22–41 dk): robotik sabit dakika imzası kırılır
+  5. Konudan/kategoriden bağımsız evrensel kalite kapısı (hiçbir kategori yasaklanmaz)
+  6. 12 saatlik bayat havuz kurtarma varsayılan kapalı (oto_havuz_yedek_aktif: false)
+  7. Sıkı video süresi (10-13 sn hedefi): speed=1.26, kısa CTA, 11 kelime özet, sıkı ses boşlukları
+  8. IG oto-yayın kanalı REELS olarak korunur (FEED'e çevrilmez)
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import yaml
+from PIL import Image
+
+KOK = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(KOK))
+
+from scripts import son_dakika  # noqa: E402
+from src import db, generate_text, instagram, otomatik_onay, secim, ses, slaytlar  # noqa: E402
+
+AYARLAR = yaml.safe_load((KOK / "config.yaml").read_text(encoding="utf-8"))
+TR_TZ = timezone(timedelta(hours=3))
+
+
+def _db() -> sqlite3.Connection:
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    db.kur(con)
+    return con
+
+
+def _haber_ekle(
+    con: sqlite3.Connection,
+    *,
+    hid: int,
+    baslik: str,
+    puan: int,
+    paylasim: int = 7,
+    kategori: str = "turkiye",
+    kaynak: str = "TRT Haber",
+    agirlik: int = 10,
+    durum: str = "yeni",
+    son_dakika_flag: int = 0,
+    tur: str | None = None,
+    detay_sablonu: str = "standart",
+    gonderim_utc: datetime | None = None,
+    plan_utc: datetime | None = None,
+) -> dict:
+    simdi_str = datetime(2026, 12, 15, 10, 0, tzinfo=timezone.utc).isoformat()
+    makale = (
+        f"{baslik}. Yetkililer tarafından açıklanan yeni karar yürürlüğe girdi. "
+        "Milyonlarca kişiyi doğrudan etkileyen düzenlemenin ayrıntıları paylaşıldı."
+    )
+    con.execute(
+        """
+        INSERT INTO haberler (
+            id, kaynak, kategori, agirlik, baslik_orj, link, ozet_orj,
+            yayin_tarihi, cekilme_zamani, ig_baslik, slayt_ozet, detay_metni,
+            ig_caption, onem_puani, paylasim_puani, durum, gorsel_kaynagi,
+            makale_metni, son_dakika, tur, detay_sablonu, gonderim_zamani,
+            planlanan_yayin
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            hid, kaynak, kategori, agirlik, baslik, f"https://ornek.test/{hid}", makale[:120],
+            simdi_str, simdi_str, baslik, "Kısa somut ikinci bilgi burada.",
+            makale, makale, puan, paylasim, durum, "haber",
+            makale, son_dakika_flag, tur, detay_sablonu,
+            gonderim_utc.isoformat() if gonderim_utc else None,
+            plan_utc.isoformat() if plan_utc else None,
+        ),
+    )
+    con.commit()
+    return dict(con.execute("SELECT * FROM haberler WHERE id = ?", (hid,)).fetchone())
+
+
+class TestErisimOptimizasyonu(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._tmp.name)
+        self.kapak = self.tmp_path / "kapak.jpg"
+        Image.new("RGB", (1080, 1920), (12, 24, 36)).save(self.kapak)
+        self.slayt_sonuc = [{"id": 1, "yol": self.kapak, "katman": "haber", "atif": ""}]
+        self._ig_patcher = patch.object(instagram, "son_yayinlanan_basliklar", return_value=[])
+        self._ig_patcher.start()
+
+    def tearDown(self):
+        self._ig_patcher.stop()
+        self._tmp.cleanup()
+
+    def test_gunluk_oto_kota_ve_acil_ek_pay(self):
+        """4 rutin oto-yayın sonrası 8 puan durur; 9+ için +1 acil pay (5. post) çalışır; 6. postta 9+ da durur."""
+        con = _db()
+        simdi_tr = datetime(2026, 12, 15, 20, 0, tzinfo=TR_TZ)
+        # Bugün TR 09:00, 12:30, 16:00, 16:10 (sonuncusu 3.8 sa önce) 4 tekil haber yayınlanmış olsun
+        saatler = [
+            datetime(2026, 12, 15, 9, 0, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 11, 30, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 16, 10, tzinfo=TR_TZ),
+        ]
+        for idx, t_tr in enumerate(saatler, start=1):
+            _haber_ekle(
+                con, hid=idx, baslik=f"Bugünün yayınlanmış haberi {idx}", puan=8,
+                durum="yayinlandi", son_dakika_flag=1, gonderim_utc=t_tr.astimezone(timezone.utc),
+            )
+        h8 = _haber_ekle(con, hid=101, baslik="Beşinci rutin 8 puanlık ekonomi haberi", puan=8, paylasim=9, kategori="ekonomi")
+        h9 = _haber_ekle(con, hid=102, baslik="TBMM kritik paketi olağanüstü oturumda kabul etti", puan=9, paylasim=9, kategori="turkiye")
+
+        hemen = []
+        planli = []
+
+        def _sahte_hemen(c, a, t, s, r):
+            c.execute(
+                "UPDATE haberler SET durum = 'yayinlandi', son_dakika = 1, gonderim_zamani = ? WHERE id = ?",
+                (simdi_tr.astimezone(timezone.utc).isoformat(), t["id"]),
+            )
+            c.commit()
+            hemen.append(t["id"])
+            return True, 8001
+
+        with patch.object(son_dakika, "_tr_simdi", return_value=simdi_tr), \
+             patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
+             patch.object(son_dakika, "_oto_hemen_yayinla", side_effect=_sahte_hemen), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append(t["id"]) or (True, "20:30", 8002))):
+            # 4 dolu iken tek başına 8 puan bloklanmalı
+            isaret_8, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {101: 3})
+            self.assertEqual(isaret_8, {})
+            self.assertEqual(planli, [])
+
+            # 4 dolu iken 9+ acil (+1 pay) geçmeli, 8 hâlâ geçmemeli
+            isaret_9, yayin_9 = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9, h8], {102: 3, 101: 3})
+            self.assertTrue(yayin_9)
+            self.assertEqual(hemen, [102])
+            self.assertIn(102, isaret_9)
+            self.assertNotIn(101, isaret_9)
+
+            # Artık 5/5 tavan dolu: ikinci bir 9+ bile oto çıkmamalı
+            h9_ek = _haber_ekle(con, hid=103, baslik="Merkez Bankası acil toplantı kararı aldı", puan=9, paylasim=9)
+            isaret_6, yayin_6 = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9_ek], {103: 4})
+            self.assertFalse(yayin_6)
+            self.assertEqual(isaret_6, {})
+
+    def test_spor_ve_ekonomi_bultenleri_kotayi_ve_araligi_etkilemez(self):
+        """Spor otomasyonu ve piyasa bülteni günlük haber kotasını ve 3.5 saat aralığını yememeli."""
+        con = _db()
+        simdi_tr = datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ)
+        az_once_utc = (simdi_tr - timedelta(minutes=20)).astimezone(timezone.utc)
+        for idx, (tur, sablon) in enumerate([
+            ("ekonomi", "standart"),
+            ("spor_otomatik", "spor_kadro"),
+            ("spor_otomatik", "spor_mac_sonu"),
+            ("ekonomi", "standart"),
+        ], start=1):
+            _haber_ekle(
+                con, hid=idx, baslik=f"İzole bülten {idx}", puan=8,
+                durum="yayinlandi", son_dakika_flag=1, tur=tur, detay_sablonu=sablon,
+                gonderim_utc=az_once_utc,
+            )
+        self.assertEqual(son_dakika._bugunku_oto_kullanim(con, simdi_tr=simdi_tr), 0)
+        self.assertGreater(son_dakika._son_yayindan_gecen_saat(con, simdi_utc=simdi_tr.astimezone(timezone.utc)), 100.0)
+
+    def test_gece_sukuneti_rutini_durdurur_9_acili_gecirir(self):
+        """TR 00:00–08:30 arasında rutin 8 puan durur, 9+ acil çıkar; 08:30 sonrası rutin açılır."""
+        con = _db()
+        gece_tr = datetime(2026, 12, 15, 2, 15, tzinfo=TR_TZ)
+        sabah_sinir_tr = datetime(2026, 12, 15, 8, 29, tzinfo=TR_TZ)
+        gunduz_tr = datetime(2026, 12, 15, 8, 30, tzinfo=TR_TZ)
+
+        self.assertTrue(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=gece_tr))
+        self.assertTrue(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=sabah_sinir_tr))
+        self.assertFalse(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=gunduz_tr))
+
+        h8 = _haber_ekle(con, hid=201, baslik="Yeni nesil pil teknolojisinde çığır açan keşif", puan=8, paylasim=9, kategori="bilim")
+        h9 = _haber_ekle(con, hid=202, baslik="Büyük deprem sonrası acil durum ilan edildi", puan=9, paylasim=9, kategori="dunya")
+
+        planli = []
+        hemen = []
+        with patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
+             patch.object(son_dakika, "_oto_hemen_yayinla", side_effect=lambda c, a, t, s, r: (hemen.append(t["id"]) or (True, 8101))), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append((t["id"], dakika)) or (True, "09:05", 8102))):
+            # Gece 02:15 -> 8 puan çıkamaz
+            with patch.object(son_dakika, "_tr_simdi", return_value=gece_tr):
+                isaret_gece_8, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {201: 3})
+                self.assertEqual(isaret_gece_8, {})
+                # Gece 02:15 -> 9+ acil çıkar
+                isaret_gece_9, yayin_gece_9 = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9], {202: 3})
+                self.assertTrue(yayin_gece_9)
+                self.assertEqual(hemen, [202])
+                self.assertIn(202, isaret_gece_9)
+
+            # Gündüz 08:30 -> aynı 8 puan çıkar
+            with patch.object(son_dakika, "_tr_simdi", return_value=gunduz_tr):
+                isaret_gunduz, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {201: 3})
+                self.assertIn(201, isaret_gunduz)
+                self.assertEqual(len(planli), 1)
+                self.assertTrue(22 <= planli[0][1] <= 41)
+
+    def test_asgari_3_5_saat_aralik_ve_ayni_turda_yigilma_engeli(self):
+        """Son yayından 2 saat geçtiyse rutin 8 bekler; 4 saat geçince çıkar; 9+ aralığı aşar ama yanına 8 yığmaz."""
+        con = _db()
+        simdi_tr = datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ)
+        iki_saat_once = (simdi_tr - timedelta(hours=2)).astimezone(timezone.utc)
+        _haber_ekle(
+            con, hid=300, baslik="Önceki yayınlanmış tekil haber", puan=8,
+            durum="yayinlandi", son_dakika_flag=1, gonderim_utc=iki_saat_once,
+        )
+        h8 = _haber_ekle(con, hid=301, baslik="Apple yeni yapay zeka çipini tanıttı", puan=8, paylasim=8, kategori="teknoloji")
+        h9 = _haber_ekle(con, hid=302, baslik="Merkez Bankası faiz kararını açıkladı", puan=9, paylasim=9, kategori="ekonomi")
+
+        hemen = []
+        planli = []
+        with patch.object(son_dakika, "_tr_simdi", return_value=simdi_tr), \
+             patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
+             patch.object(son_dakika, "_oto_hemen_yayinla", side_effect=lambda c, a, t, s, r: (hemen.append(t["id"]) or (True, 8201))), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append((t["id"], dakika)) or (True, "14:35", 8202))):
+            # 2 saat < 3.5 saat: rutin 8 bloklu
+            isaret_erken, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {301: 3})
+            self.assertEqual(isaret_erken, {})
+            # 9+ aralığı aşar ama aynı turda yanına 8 yığmaz
+            isaret_acil, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9, h8], {302: 3, 301: 3})
+            self.assertEqual(hemen, [302])
+            self.assertEqual(planli, [])
+            self.assertNotIn(301, isaret_acil)
+
+        # 4 saat geçtiğinde rutin 8 artık geçmeli
+        dort_saat_sonra = simdi_tr + timedelta(hours=2)  # 300'den 4 saat sonra
+        with patch.object(son_dakika, "_tr_simdi", return_value=dort_saat_sonra), \
+             patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append((t["id"], dakika)) or (True, "16:31", 8203))):
+            isaret_gec, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {301: 3})
+            self.assertIn(301, isaret_gec)
+            self.assertEqual(len(planli), 1)
+
+    def test_konu_bagimsiz_evrensel_kalite_kapisi_ve_kara_liste_yok(self):
+        """Hiçbir kategori yasaklanmaz; bilim/teknoloji/spor/dünya güçlü çekimle geçer, zayıf tek kaynak kara listeye girmeden bekler."""
+        con = _db()
+        simdi_tr = datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ)
+
+        # Tüm kategorilerden 8p güçlü haberler geçmeli
+        for kat in ("bilim", "teknoloji", "spor", "dunya", "ekonomi", "turkiye", "yasam", "kultur"):
+            ok_mut, _ = son_dakika._oto_kalite_yeterli_mi(
+                {"kategori": kat, "paylasim_puani": 4, "agirlik": 7}, puan=8, mutabakat_sayisi=2, bos_tur=0, ayarlar=AYARLAR
+            )
+            self.assertTrue(ok_mut, f"{kat} çoklu kaynakla geçmeli")
+            ok_pay, _ = son_dakika._oto_kalite_yeterli_mi(
+                {"kategori": kat, "paylasim_puani": 6, "agirlik": 7}, puan=8, mutabakat_sayisi=1, bos_tur=0, ayarlar=AYARLAR
+            )
+            self.assertTrue(ok_pay, f"{kat} paylasim>=6 ile geçmeli")
+
+        # Zayıf tek kaynak (mutabakat=1, paylasim=4) turkiye de olsa teknoloji de olsa oto çıkamaz ama kara listeye de GİRMEZ
+        h_zayif = _haber_ekle(
+            con, hid=401, baslik="Bakanlıktan rutin haftalık bilgilendirme toplantısı",
+            puan=8, paylasim=4, agirlik=10, kategori="turkiye",
+        )
+        with patch.object(son_dakika, "_tr_simdi", return_value=simdi_tr), \
+             patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])):
+            isaret_zayif, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h_zayif], {401: 1})
+            self.assertEqual(isaret_zayif, {})
+            self.assertNotIn(401, son_dakika._oto_elendi_oku(con))
+
+        # İkinci kaynak gelip mutabakat=2 olunca aynı haber oto çıkabilmeli
+        planli = []
+        with patch.object(son_dakika, "_tr_simdi", return_value=simdi_tr), \
+             patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
+             patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append(t["id"]) or (True, "14:28", 8301))):
+            isaret_teyit, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h_zayif], {401: 2})
+            self.assertIn(401, isaret_teyit)
+            self.assertEqual(planli, [401])
+
+        # 7 puan: bos_tur=2 olsa bile tek kaynak düşük paylaşım (5) geçmemeli; paylasim>=7 veya mutabakat>=2 geçmeli
+        ok_7_zayif, _ = son_dakika._oto_kalite_yeterli_mi(
+            {"kategori": "ekonomi", "paylasim_puani": 5, "agirlik": 10}, puan=7, mutabakat_sayisi=1, bos_tur=3, ayarlar=AYARLAR
+        )
+        self.assertFalse(ok_7_zayif)
+        ok_7_guclu, _ = son_dakika._oto_kalite_yeterli_mi(
+            {"kategori": "bilim", "paylasim_puani": 7, "agirlik": 8}, puan=7, mutabakat_sayisi=1, bos_tur=2, ayarlar=AYARLAR
+        )
+        self.assertTrue(ok_7_guclu)
+
+        # gizli_oncelik: güçlü bilim haberi zayıf tek kaynak türkiye haberini geçmeli
+        taze_iso = datetime.now(timezone.utc).isoformat()
+        bilim_guclu = {
+            "onem_puani": 8,
+            "paylasim_puani": 8,
+            "kategori": "bilim",
+            "ig_baslik": "NASA Mars yüzeyinde 3 yeni su rezervi keşfetti",
+            "yayin_tarihi": taze_iso,
+        }
+        turkiye_kuru = {
+            "onem_puani": 8,
+            "paylasim_puani": 4,
+            "kategori": "turkiye",
+            "ig_baslik": "Komisyon haftalık olağan toplantısını yaptı",
+            "yayin_tarihi": taze_iso,
+        }
+        self.assertGreater(
+            secim.gizli_oncelik(bilim_guclu, AYARLAR, mutabakat=3),
+            secim.gizli_oncelik(turkiye_kuru, AYARLAR, mutabakat=1),
+        )
+
+    def test_bayat_havuz_varsayilan_kapali_ve_jitter_araligi(self):
+        """12 saatlik bayat havuz kurtarma varsayılan kapalıdır; plan dakikası 22–41 dk arasında değişir."""
+        con = _db()
+        simdi_tr = datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ)
+        _haber_ekle(con, hid=501, baslik="2 saat önce önerilmiş havuz haberi", puan=8, paylasim=8, durum="metin_hazir")
+        h_6 = _haber_ekle(con, hid=502, baslik="6 puanlık sıradan kültür etkinliği", puan=6, paylasim=5, durum="yeni")
+        con.execute("UPDATE haberler SET oneri_gonderildi = 1, yayin_tarihi = datetime('now', '-2 hours') WHERE id = 501")
+        con.commit()
+
+        with patch.object(son_dakika, "_tr_simdi", return_value=simdi_tr), \
+             patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
+             patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])):
+            isaret, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h_6], {502: 1})
+            self.assertEqual(isaret, {})
+
+        ornekler = {son_dakika._oto_plan_dakikasi_sec(AYARLAR) for _ in range(40)}
+        self.assertTrue(all(22 <= d <= 41 for d in ornekler))
+        self.assertGreater(len(ornekler), 1, "Plan gecikmesi sabit değil rastgele olmalı")
+
+    def test_video_suresi_sikilastirma_ve_reels_koruma_sozlesmesi(self):
+        """Sıkı tempo (10-13 sn) ayarları, kısa CTA, 11 kelime özet ve IG REELS kanalı korunur."""
+        self.assertEqual(AYARLAR["genel"]["oto_gunluk_azami"], 4)
+        self.assertEqual(AYARLAR["genel"]["oto_acil_ek_pay"], 1)
+        self.assertEqual(AYARLAR["genel"]["oto_min_aralik_saat"], 3.5)
+        self.assertFalse(AYARLAR["genel"]["oto_havuz_yedek_aktif"])
+        self.assertEqual(AYARLAR["seslendirme"]["ayarlar"]["speed"], 1.26)
+        self.assertEqual(AYARLAR["seslendirme"]["kapanis_cagrisi"], "Takipte kalın.")
+        self.assertEqual(ses.ANLATIM_ONCESI_SN, 0.15)
+        self.assertEqual(ses.ANLATIM_SONRASI_SN, 0.3)
+        self.assertEqual(ses.CAGRI_ARASI_SN, 0.2)
+        self.assertIn("en fazla 11 kelime", generate_text.PROMPT)
+        self.assertIn("reels", otomatik_onay.OTO_YAYIN_KANALLARI)
+
+
+if __name__ == "__main__":
+    unittest.main()

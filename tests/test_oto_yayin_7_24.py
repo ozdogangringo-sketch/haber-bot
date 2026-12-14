@@ -88,8 +88,15 @@ class TestOtoYayin724(unittest.TestCase):
         self.tmp_path = Path(self._tmp.name)
         self._ig_patcher = patch.object(instagram, "son_yayinlanan_basliklar", return_value=[])
         self._ig_patcher.start()
+        self._tr_patcher = patch.object(
+            son_dakika,
+            "_tr_simdi",
+            return_value=datetime(2026, 12, 15, 14, 0, tzinfo=timezone(timedelta(hours=3))),
+        )
+        self._tr_patcher.start()
 
     def tearDown(self):
+        self._tr_patcher.stop()
         self._ig_patcher.stop()
         self._tmp.cleanup()
 
@@ -207,30 +214,38 @@ class TestOtoYayin724(unittest.TestCase):
             isaret2, yayin2 = son_dakika._oto_yayin_degerlendir(con2, AYARLAR, [h8_low, h8_high], {21: 1, 22: 3})
 
         self.assertFalse(yayin2)
-        self.assertEqual(planli2, [(22, 30)])
+        self.assertEqual(len(planli2), 1)
+        self.assertEqual(planli2[0][0], 22)
+        self.assertTrue(22 <= planli2[0][1] <= 41, f"jitter aralığı dışı: {planli2[0][1]}")
         self.assertEqual(len(isaret2), 1)
 
         con3 = _db()
         h7 = _haber_ekle(con3, hid=31, baslik="Motorin litresine gece yarısı indirim geliyor", puan=7, paylasim=8, kategori="ekonomi")
         h6 = _haber_ekle(con3, hid=32, baslik="Yerel müze sergisi ziyarete açıldı", puan=6, paylasim=8, kategori="kultur")
 
-        # 1. turda (bos_tur=0) 7 puan henüz devreye girmemeli
+        # 1. ve 2. turda (bos_tur=0 ve bos_tur=1) 7 puan henüz devreye girmemeli
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])):
-            isaret_bos, _ = son_dakika._oto_yayin_degerlendir(con3, AYARLAR, [h7, h6], {31: 2, 32: 1})
-            self.assertEqual(isaret_bos, {})
+            isaret_bos0, _ = son_dakika._oto_yayin_degerlendir(con3, AYARLAR, [h7, h6], {31: 2, 32: 1})
+            self.assertEqual(isaret_bos0, {})
+            otomatik_onay.bos_tur_sayacini_artir(con3)
+            isaret_bos1, _ = son_dakika._oto_yayin_degerlendir(con3, AYARLAR, [h7, h6], {31: 2, 32: 1})
+            self.assertEqual(isaret_bos1, {})
 
-        # 1 boş tur sonrası 2. turda (bos_tur=1) 7 puan devreye girmeli, 6 puan asla çıkmamalı
+        # 2 boş tur sonrası 3. turda (bos_tur=2) 7 puan devreye girmeli, 6 puan asla çıkmamalı
         otomatik_onay.bos_tur_sayacini_artir(con3)
         planli3 = []
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
              patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli3.append((t["id"], dakika)) or (True, "18:10", 9300))):
             isaret_7, _ = son_dakika._oto_yayin_degerlendir(con3, AYARLAR, [h7, h6], {31: 2, 32: 1})
-            self.assertEqual(planli3, [(31, 30)])
+            self.assertEqual(len(planli3), 1)
+            self.assertEqual(planli3[0][0], 31)
+            self.assertTrue(22 <= planli3[0][1] <= 41)
             self.assertNotIn(32, isaret_7)
 
         con4 = _db()
+        otomatik_onay.bos_tur_sayacini_artir(con4)
         otomatik_onay.bos_tur_sayacini_artir(con4)
         h6_only = _haber_ekle(con4, hid=33, baslik="Kültür festivali programı duyuruldu", puan=6)
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
@@ -410,7 +425,8 @@ class TestOtoYayin724(unittest.TestCase):
                 yedek_dosya.write_text(onceki_yedek, encoding="utf-8")
             con.close()
 
-        # 4) 12 saatlik havuz yedeği + geçici 429 karalisteye alınmamalı
+        # 4) 12 saatlik havuz yedeği (açık olduğunda) + geçici 429 karalisteye alınmamalı
+        ayarlar_havuz = {**AYARLAR, "genel": {**AYARLAR["genel"], "oto_havuz_yedek_aktif": True}}
         con_p = _db()
         kapak = self.tmp_path / "kapak_p.jpg"
         Image.new("RGB", (1080, 1920), (10, 20, 30)).save(kapak)
@@ -424,17 +440,19 @@ class TestOtoYayin724(unittest.TestCase):
         # Önce geçici 429 ile düşsün -> oto_elendi_idler'e GİRMEMELİ
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(False, ["✗ 3 çapraz denetim: çapraz denetim HTTP 429"])):
-            isaret_429, _ = son_dakika._oto_yayin_degerlendir(con_p, AYARLAR, [h_6], {302: 1})
+            isaret_429, _ = son_dakika._oto_yayin_degerlendir(con_p, ayarlar_havuz, [h_6], {302: 1})
         self.assertEqual(isaret_429, {})
         self.assertNotIn(301, son_dakika._oto_elendi_oku(con_p))
 
-        # Sonraki turda 429 düzelince 12 saatlik havuzdan kurtarılıp 30 dk sonraya planlanmalı
+        # Sonraki turda 429 düzelince 12 saatlik havuzdan kurtarılıp 22–41 dk sonraya planlanmalı
         planli_h = []
         with patch.object(slaytlar, "son_dakika_uret", return_value=slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
              patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli_h.append((t["id"], dakika)) or (True, "00:35", 9501))):
-            isaret_ok, _ = son_dakika._oto_yayin_degerlendir(con_p, AYARLAR, [h_6], {302: 1})
-        self.assertEqual(planli_h, [(301, 30)])
+            isaret_ok, _ = son_dakika._oto_yayin_degerlendir(con_p, ayarlar_havuz, [h_6], {302: 1})
+        self.assertEqual(len(planli_h), 1)
+        self.assertEqual(planli_h[0][0], 301)
+        self.assertTrue(22 <= planli_h[0][1] <= 41)
         self.assertIn(301, isaret_ok)
         con_p.close()
 
@@ -495,6 +513,7 @@ class TestOtoYayin724(unittest.TestCase):
         aday_7 = _haber_ekle(con, hid=505, baslik="İstanbul yüksek kesimlere kar uyarısı", puan=7)
         aday_k0 = _haber_ekle(con, hid=506, baslik="K0 mükerrerden düşen ayrı haber", puan=8)
         otomatik_onay.bos_tur_sayacini_artir(con)
+        otomatik_onay.bos_tur_sayacini_artir(con)
 
         def _fake_kontrol(c, h, a, gorsel_yolu=None):
             hid = h["id"]
@@ -518,7 +537,10 @@ class TestOtoYayin724(unittest.TestCase):
                 {501: 1, 502: 1, 503: 1, 504: 1, 505: 2, 506: 1},
             )
 
-        self.assertEqual(planli, [(505, 30, "2 tur kuralı · 7 puan")])
+        self.assertEqual(len(planli), 1)
+        self.assertEqual(planli[0][0], 505)
+        self.assertTrue(22 <= planli[0][1] <= 41)
+        self.assertEqual(planli[0][2], "3 tur kuralı · 7 puan")
         self.assertIn(505, isaret)
         elendi = son_dakika._oto_elendi_oku(con)
         for hid in (501, 502, 503, 504):

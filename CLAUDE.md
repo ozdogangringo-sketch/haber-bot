@@ -395,6 +395,24 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 15 ARALIK 2026 — ERİŞİM & KEŞFET OPTİMİZASYONU (`config.yaml`, `scripts/son_dakika.py`, `src/secim.py`, `src/ses.py`, `src/generate_text.py`)
+
+- **Ölçülen Kök Neden (Canlı Instagram Graph API + YouTube Data API v3 + SQLite):**
+  * **Paylaşım yığılması & gece yayınları:** IG `@dailybrief.co` günde `1–3` gönderide ortanca **`1.131` erişim** (`%67 ≥ 1k`) alırken `7–11` gönderide ortanca **`175` erişime** (`%76–80 < 250`) düştü; YouTube Shorts `1–22 Kas` ortanca **`131`** → `5–13 Ara` ortanca **`22`** (`14 Ara` #4–6 gönderi `0` izlenme). Sabit `30 dk` gecikme son 80 IG Reels'in neredeyse tamamını robotik `:51` dakikasına yığdı.
+  * **IG Format Doğrulaması (`REELS` korundu):** Canlı API'de `31` `FEED` (`IMAGE`/`CAROUSEL_ALBUM`) gönderisinin ortanca erişimi **`59`** (maks `176`, `0` paylaşım) çıktığı için oto-yayın kanalı `REELS` olarak bırakıldı.
+  * **Video Tamamlanma Oranı:** `15–24 sn` sabit görsel videolarda IG ort. izlenme süresi `4.9 sn` (`%20–25` tamamlanma) ölçüldü. Görsel efekt/animasyon eklenmeden (kullanıcı kararı) ses/özet sıkılaştırmasıyla video süresi **`~10–13 sn`** bandına çekildi.
+- **Günlük Oto-Yayın Kotası, Asgari Aralık, Gece Sükûneti & Jitter (`config.yaml`, `scripts/son_dakika.py`):**
+  * `oto_gunluk_azami: 4` (rutin oto-yayın maks 4/gün; elle onay `son_dakika_gunluk_azami: 18` altında serbest) + `oto_acil_ek_pay: 1` (gerçek `9+` acil haber için 5. slot; 6. slotta `9+` da durur). Ekonomi bülteni ve spor otomasyonu (`spor_otomatik`, `spor_kadro`, `spor_mac_sonu`) kota ve aralık hesabından izoledir.
+  * `oto_min_aralik_saat: 3.5` (rutin `7–8` oto-yayınlar arasında en az 3.5 saat boşluk; `9+` acil muaf ama aynı turda yanına rutin `8` yığmaz).
+  * `oto_gece_baslangic_saat: 0.0` / `oto_gece_bitis_saat: 8.5` (TR `00:00–08:30` gece sükûneti: rutin `7–8` durur, yalnızca `9+` acil çıkar).
+  * `oto_plan_min_dakika: 22` / `oto_plan_maks_dakika: 41` (`_oto_plan_dakikasi_sec` sabit `30 dk` yerine rastgele gecikme seçerek `:51` imzasını kırar).
+- **Konudan Bağımsız Evrensel Kalite Kapısı — Sıfır Kategori Yasağı (`scripts/son_dakika.py`, `src/secim.py`):**
+  * Hiçbir konu/kategori yasaklanmadı (bilim, teknoloji, spor, dünya, ekonomi, türkiye, yaşam, kültür eşit yarışır).
+  * `_oto_kalite_yeterli_mi`: `9+` her zaman geçer; `8` puan `mutabakat >= 2` VEYA `paylasim_puani >= 6` VEYA (`agirlik >= 9` ve `paylasim_puani >= 5`) ister; `7` puan `bos_tur >= oto_7p_bos_tur_esigi (2)` VE (`mutabakat >= 2` VEYA `paylasim_puani >= 7`) ister. Kalite kapısına takılanlar kalıcı kara listeye (`_oto_elendi_ekle`) **eklenmez** — Telegram önerisinde kalır ve ikinci kaynak gelirse oto-yayına dönebilir.
+  * 12 saatlik bayat havuz kurtarma (4. aşama) silinmeden `oto_havuz_yedek_aktif: false` anahtarıyla kapatıldı. `secim.gizli_oncelik` içinde `paylasim_puani` ve `mutabakat` ağırlığı güçlendirildi, `_KATEGORI_BONUS` farkları düzleştirildi (`0.04–0.12`).
+- **Sıkı Video Süresi (Görsel Animasyon Yok — `config.yaml`, `src/ses.py`, `src/generate_text.py`):**
+  * `seslendirme.ayarlar.speed`: `1.22` → **`1.26`**, `seslendirme.kapanis_cagrisi`: **`"Takipte kalın."`**, `ses.py` boşlukları `0.15 / 0.3 / 0.2 sn`, `generate_text.py` `slayt_ozet` üst sınırı `18` → **`11 kelime`**.
+
 ### ✅ 11 ARALIK 2026 — TEK SAYFA HABER MODU & DETAYLI AÇIKLAMA (`config.yaml` → `haber_tek_sayfa: true`)
 
 - **Tek Sayfa Kapak Üretimi & Geri Dönüş Anahtarı (`config.yaml`, `src/slaytlar.py`):**

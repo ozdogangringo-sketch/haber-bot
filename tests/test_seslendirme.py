@@ -75,7 +75,7 @@ class TestNeOkunur(unittest.TestCase):
 
     def test_kapanis_cagrisi_begenin_yok(self):
         cagri = ses.kapanis_cagrisi(AYARLAR)
-        self.assertIn("istemiyorsanız", cagri)
+        self.assertIn("takipte kalın", cagri.lower())
         self.assertNotIn("beğen", cagri.lower())
 
 

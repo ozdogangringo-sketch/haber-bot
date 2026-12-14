@@ -233,7 +233,7 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
 - turkiye / dunya: Smart Brevity ilkelerine dayalı, tarafsız, analitik, jeopolitik derinliği olan net dil.
 
 ★ EDİTORYAL ALANLAR VE AÇIKLAMALAR ★
-- slayt_ozet: TEK cümle, en fazla 18 kelime. Başlıkta OLMAYAN ikinci en somut bilgiyi ver (oran, tarih, kim söyledi). Başlığı tekrarlama.
+- slayt_ozet: TEK cümle, en fazla 11 kelime (tek nefeste vurucu okunacak kısalıkta). Başlıkta OLMAYAN ikinci en somut bilgiyi ver (oran, tarih, kim söyledi). Başlığı tekrarlama.
 - detay_metni: 90-130 kelime, **3 PARAGRAF**, her paragraf 30-43 kelime.
   Paragraflar arasında BOŞ SATIR bırak.
 

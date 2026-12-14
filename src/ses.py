@@ -98,9 +98,9 @@ _VARSAYILAN_MUZIK_HARITASI: Dict[str, Dict[str, str]] = {
     "varsayilan": {"dosya": "haber_fon.mp3", "atif": ""},
 }
 
-ANLATIM_ONCESI_SN = 0.2   # slayt açıldıktan sonra sesin başlaması (kanca anında girer, sessizlik yok)
-ANLATIM_SONRASI_SN = 0.5  # ses bittikten sonra geçişe kadar nefes (1.22x hızla dinamik tempo)
-CAGRI_ARASI_SN = 0.35     # kapanış çağrısı öncesi doğal nefes payı
+ANLATIM_ONCESI_SN = 0.15  # slayt açıldıktan sonra ses anında girer, boş bekleme yok
+ANLATIM_SONRASI_SN = 0.3  # ses bittikten sonra kısa nefes (10-13 sn sıkı Reels/Shorts temposu)
+CAGRI_ARASI_SN = 0.2      # kapanış çağrısı öncesi sıkı nefes payı
 GECIS_SN = 0.5
 
 
