@@ -499,10 +499,33 @@ def _oto_hemen_yayinla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
     return True, mesaj_id
 
 
+def _oto_ig_ab_karari(haber_id: int | None, ayarlar: dict, acil: bool = False) -> tuple[str, bool | None, str]:
+    """
+    Instagram Reels vs Carousel (+ hafif hareket) A/B kolu seçimi.
+      - 9+ acil haberler her zaman Reels'te kalır.
+      - Rutin 7-8'lerde id % mod == 0 (~%25): çok sayfalı (2-3 slayt) gerçek Carousel (`ig`, 4:5).
+      - Kalan ~%75: tek sayfa (~11-13 sn) + Reels; tek ID hareketli, çift ID sabit kontrol.
+    Döner: `(kanallar_str, tek_sayfa_zorla, kisa_etiket)`.
+    """
+    g = ayarlar.get("genel") or {}
+    varsayilan = otomatik_onay.OTO_YAYIN_KANALLARI
+    hid = int(haber_id) if haber_id is not None and str(haber_id).isdigit() else -1
+    if not acil and hid >= 0 and bool(g.get("oto_ig_carousel_ab_aktif", False)):
+        mod = max(2, int(g.get("oto_ig_carousel_mod", 4)))
+        if hid % mod == 0:
+            parcalar = [("ig" if p == "reels" else p) for p in varsayilan.split(",") if p.strip()]
+            return ",".join(parcalar), False, "AB:Carousel"
+    if hid >= 0 and bool(g.get("oto_reels_hareket_ab_aktif", False)) and hid % 2 == 1:
+        return varsayilan, None, "AB:Hareket"
+    return varsayilan, None, "AB:Sabit"
+
+
 def _oto_zamanli_planla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
                         katman_raporu: list[str], dakika: int = 30,
-                        mod_etiket: str = "") -> tuple[bool, str, int | None]:
+                        mod_etiket: str = "",
+                        kanallar: str | None = None) -> tuple[bool, str, int | None]:
     """8 veya 2-tur 7 puanlı (ya da 2. 9+) haberi dakika sonra yayınlanmak üzere kuyruğa alır."""
+    secili_kanallar = kanallar or otomatik_onay.OTO_YAYIN_KANALLARI
     yerel_yollar = [s["yol"] for s in sonuclar if s.get("yol")]
     yuklemeler = upload_image.hepsini_yukle(yerel_yollar, ayarlar)
     urller = [y["url"] for y in yuklemeler]
@@ -543,7 +566,7 @@ def _oto_zamanli_planla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
         "planlanan_yayin = ?, yayin_kanallari = ?, gonderim_zamani = datetime('now') "
         "WHERE id = ?",
         (mesaj_id, urller[0], json.dumps(urller[1:]), story_url,
-         utc_hedef.isoformat(), otomatik_onay.OTO_YAYIN_KANALLARI, taze["id"]),
+         utc_hedef.isoformat(), secili_kanallar, taze["id"]),
     )
     otomatik_onay.oto_plan_isaretle(con, mesaj_id)
     con.commit()
@@ -938,12 +961,23 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
             _oto_elendi_ekle(con, taze["id"])
             return None, None, []
 
+        # Rutin 7-8 adaylarda IG Reels vs Carousel A/B kararı (~%25 çok sayfalı Carousel)
+        ab_kanallar, tek_sayfa_zorla, ab_etiket = _oto_ig_ab_karari(
+            taze["id"], ayarlar, acil=(final_puan >= 9)
+        )
+        taze["_ab_kanallar"] = ab_kanallar
+        taze["_ab_etiket"] = ab_etiket
         try:
-            sonuclar = slaytlar.son_dakika_uret(taze, ayarlar, con)
+            sonuclar = slaytlar.son_dakika_uret(
+                taze, ayarlar, con,
+                **({"tek_sayfa_zorla": tek_sayfa_zorla} if tek_sayfa_zorla is not None else {}),
+            )
         except Exception as e_s:
             log.warning("oto-yayın slayt üretilemedi #%s: %s", taze["id"], e_s)
             return None, None, []
         taze = dict(con.execute("SELECT * FROM haberler WHERE id = ?", (taze["id"],)).fetchone() or taze)
+        taze["_ab_kanallar"] = ab_kanallar
+        taze["_ab_etiket"] = ab_etiket
         kapak_yol = sonuclar[0]["yol"] if sonuclar else None
         uygun_mu, rapor = otomatik_onay.otomatik_yayinlanabilir(
             con, taze, ayarlar, gorsel_yolu=kapak_yol
@@ -1007,8 +1041,12 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
             if not ok0_ek:
                 continue
             dk = _oto_plan_dakikasi_sec(ayarlar)
+            ab_kan = taze_8.get("_ab_kanallar")
+            ab_lbl = taze_8.get("_ab_etiket") or ""
+            etiket_8 = f"8 puan · {dk} dk" + (f" · {ab_lbl}" if ab_lbl else "")
             ok_p, saat_s, _ = _oto_zamanli_planla(
-                con, ayarlar, taze_8, sonuclar_8, rapor_8, dakika=dk, mod_etiket=f"8 puan · {dk} dk"
+                con, ayarlar, taze_8, sonuclar_8, rapor_8, dakika=dk, mod_etiket=etiket_8,
+                **({"kanallar": ab_kan} if ab_kan and ab_kan != otomatik_onay.OTO_YAYIN_KANALLARI else {}),
             )
             if ok_p:
                 isaretler[taze_8["id"]] = f"⏳ {saat_s} OTO YAYIN"
@@ -1036,14 +1074,18 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                     final_puan == 8 or (oto_sayac == 0 and bos_tur >= bos_tur_esigi)
                 ):
                     dk = _oto_plan_dakikasi_sec(ayarlar)
+                    ab_kan = taze.get("_ab_kanallar")
+                    ab_lbl = taze.get("_ab_etiket") or ""
+                    temel_et = (
+                        f"8 puan · {dk} dk"
+                        if final_puan == 8
+                        else f"{bos_tur_esigi + 1} tur kuralı · 7 puan"
+                    )
                     ok_p, saat_s, _ = _oto_zamanli_planla(
                         con, ayarlar, taze, sonuclar, rapor,
                         dakika=dk,
-                        mod_etiket=(
-                            f"8 puan · {dk} dk"
-                            if final_puan == 8
-                            else f"{bos_tur_esigi + 1} tur kuralı · 7 puan"
-                        ),
+                        mod_etiket=temel_et + (f" · {ab_lbl}" if ab_lbl else ""),
+                        **({"kanallar": ab_kan} if ab_kan and ab_kan != otomatik_onay.OTO_YAYIN_KANALLARI else {}),
                     )
                     if ok_p:
                         isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"
@@ -1075,10 +1117,13 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                     break
             elif final_puan >= 7:
                 dk = _oto_plan_dakikasi_sec(ayarlar)
+                ab_kan = taze.get("_ab_kanallar")
+                ab_lbl = taze.get("_ab_etiket") or ""
                 ok_p, saat_s, _ = _oto_zamanli_planla(
                     con, ayarlar, taze, sonuclar, rapor,
                     dakika=dk,
-                    mod_etiket=f"{bos_tur_esigi + 1} tur kuralı · {final_puan} puan",
+                    mod_etiket=f"{bos_tur_esigi + 1} tur kuralı · {final_puan} puan" + (f" · {ab_lbl}" if ab_lbl else ""),
+                    **({"kanallar": ab_kan} if ab_kan and ab_kan != otomatik_onay.OTO_YAYIN_KANALLARI else {}),
                 )
                 if ok_p:
                     isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"
@@ -1121,9 +1166,15 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                     break
             elif final_puan >= 7 and rutin_izin and (oto_kullanim + oto_sayac) < oto_gunluk_azami:
                 dk = _oto_plan_dakikasi_sec(ayarlar)
-                mod_etiket = f"havuz 8 puan · {dk} dk" if final_puan == 8 else f"{bos_tur_esigi + 1} tur havuz · 7 puan"
+                ab_kan = taze.get("_ab_kanallar")
+                ab_lbl = taze.get("_ab_etiket") or ""
+                mod_etiket = (
+                    (f"havuz 8 puan · {dk} dk" if final_puan == 8 else f"{bos_tur_esigi + 1} tur havuz · 7 puan")
+                    + (f" · {ab_lbl}" if ab_lbl else "")
+                )
                 ok_p, saat_s, _ = _oto_zamanli_planla(
-                    con, ayarlar, taze, sonuclar, rapor, dakika=dk, mod_etiket=mod_etiket
+                    con, ayarlar, taze, sonuclar, rapor, dakika=dk, mod_etiket=mod_etiket,
+                    **({"kanallar": ab_kan} if ab_kan and ab_kan != otomatik_onay.OTO_YAYIN_KANALLARI else {}),
                 )
                 if ok_p:
                     isaretler[taze["id"]] = f"⏳ {saat_s} OTO YAYIN"

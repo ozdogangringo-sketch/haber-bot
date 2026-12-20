@@ -1485,7 +1485,8 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
                     zorla_ai: bool = False,
                     atlanacak: int | None = None,
                     haber_gorseli_atla: bool = False,
-                    gorsel_modu: str = "hepsi") -> list[dict]:
+                    gorsel_modu: str = "hepsi",
+                    tek_sayfa_zorla: bool | None = None) -> list[dict]:
     """
     Son dakika postunun iki slaytını üretir.
 
@@ -1552,7 +1553,11 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
                 log.info("Veri kartı başlıkta/özette zaten var, atlandı #%s", _alan(haber, "id"))
 
     # --- %100 SAF NATIVE 9:16 (1080x1920) ÜRETİM ---
-    tek_sayfa = bool((ayarlar.get("genel") or {}).get("haber_tek_sayfa", True))
+    tek_sayfa = (
+        bool((ayarlar.get("genel") or {}).get("haber_tek_sayfa", True))
+        if tek_sayfa_zorla is None
+        else bool(tek_sayfa_zorla)
+    )
     etiket_esigi = ayarlar["genel"].get("son_dakika_etiket_esigi", 9)
     son_dakika_mi = (haber["onem_puani"] or 0) >= etiket_esigi
 

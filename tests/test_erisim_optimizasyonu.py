@@ -445,6 +445,85 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             ciktilar.append(ilk.splitlines()[0])
         self.assertGreater(len(set(ciktilar)), 1, "Açılış şablonu tüm gönderilerde birebir aynı olmamalı")
 
+    def test_faz2_ab_carousel_hareket_ve_zoompan_uretici(self):
+        """Faz 2 A/B: %25 çok sayfalı Carousel (ig), %50 hafif hareketli Reels, %25 sabit kontrol; 9+ Reels kalır."""
+        import subprocess
+        import imageio_ffmpeg
+        import numpy as np
+        from src import video
+
+        # 1) Kanal ve tek_sayfa_zorla yönlendirmesi
+        k_car, ts_car, et_car = son_dakika._oto_ig_ab_karari(400, AYARLAR, acil=False)
+        self.assertTrue(k_car.startswith("ig,"))
+        self.assertNotIn("reels", k_car.split(","))
+        self.assertFalse(ts_car)
+        self.assertEqual(et_car, "AB:Carousel")
+
+        k_har, ts_har, et_har = son_dakika._oto_ig_ab_karari(401, AYARLAR, acil=False)
+        self.assertTrue(k_har.startswith("reels,"))
+        self.assertIsNone(ts_har)
+        self.assertEqual(et_har, "AB:Hareket")
+
+        k_sab, ts_sab, et_sab = son_dakika._oto_ig_ab_karari(402, AYARLAR, acil=False)
+        self.assertTrue(k_sab.startswith("reels,"))
+        self.assertIsNone(ts_sab)
+        self.assertEqual(et_sab, "AB:Sabit")
+
+        # 9+ acil haber id % 4 == 0 olsa bile Reels'te kalmalı
+        k_acil, ts_acil, _ = son_dakika._oto_ig_ab_karari(400, AYARLAR, acil=True)
+        self.assertTrue(k_acil.startswith("reels,"))
+        self.assertIsNone(ts_acil)
+
+        # 2) Gerçek FFmpeg zoompan uçtan uca hareket + renk + süre doğrulaması
+        src_img = self.tmp_path / "ab_kare.jpg"
+        im = Image.new("RGB", (1080, 1920), (15, 30, 50))
+        for y in range(200, 1600, 40):
+            for x in range(100, 980, 40):
+                im.putpixel((x, y), (240, 190, 60))
+        # Görselde net kenar/bloklar olsun ki hareket ölçümü anlamlı çıksın
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(im)
+        d.rectangle([120, 420, 960, 880], fill=(180, 70, 50), outline=(255, 255, 255), width=8)
+        d.rectangle([120, 980, 960, 1280], fill=(245, 245, 245))
+        im.save(src_img, quality=95)
+
+        out_mp4 = self.tmp_path / "ab_hareket.mp4"
+        res_yol = video.slaytlardan_reels_uret(
+            [src_img], cikti_yolu=out_mp4, fps=30, slayt_sureleri=[3.0], hafif_hareket_orani=0.035
+        )
+        self.assertTrue(Path(res_yol).exists())
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
+        probe = subprocess.run([ff, "-i", str(res_yol)], capture_output=True, text=True).stderr
+        self.assertIn("yuv420p", probe)
+        self.assertIn("1080x1920", probe)
+        self.assertIn("Duration: 00:00:03.00", probe)
+
+        p0 = self.tmp_path / "f0.png"
+        p1 = self.tmp_path / "f1.png"
+        subprocess.run([ff, "-y", "-ss", "0.2", "-i", str(res_yol), "-frames:v", "1", str(p0)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([ff, "-y", "-ss", "2.6", "-i", str(res_yol), "-frames:v", "1", str(p1)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        delta = float(np.abs(
+            np.array(Image.open(p0).convert("RGB").resize((180, 320)), dtype=np.float32)
+            - np.array(Image.open(p1).convert("RGB").resize((180, 320)), dtype=np.float32)
+        ).mean())
+        self.assertGreater(delta, 1.5, f"Hareket yetersiz (donmuş kare şüphesi): {delta:.3f}")
+
+        # 3) ses.anlatimli_video_uret yalnızca tek ID + tek slayt iken zoompan açmalı
+        yakalanan = []
+        def _fake_reels(gorseller, **kw):
+            yakalanan.append(kw.get("hafif_hareket_orani", 0.0))
+            p = self.tmp_path / f"fake_{len(yakalanan)}.mp4"
+            p.write_bytes(b"mp4")
+            return p
+
+        with patch("src.video.slaytlardan_reels_uret", side_effect=_fake_reels), \
+             patch.object(ses, "metin_seslendir", return_value=None), \
+             patch.object(ses, "sesli_video_hazirla", side_effect=lambda v, *a, **kw: v):
+            ses.anlatimli_video_uret([src_img], [{"id": 401, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
+            ses.anlatimli_video_uret([src_img], [{"id": 402, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
+            ses.anlatimli_video_uret([src_img, src_img], [{"id": 401, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
+        self.assertEqual(yakalanan, [0.035, 0.0, 0.0])
+
 
 if __name__ == "__main__":
     unittest.main()

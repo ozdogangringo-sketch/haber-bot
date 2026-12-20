@@ -290,6 +290,58 @@ def slayt_surelerini_hesapla(
     return sureler
 
 
+def _tek_kare_hafif_hareket_uret(
+    kare: Image.Image,
+    cikti_yolu: Path,
+    sure_sn: float,
+    fps: int = 30,
+    zoom_orani: float = 0.035,
+) -> bool:
+    """
+    Tek slaytlı videoda donmuş JPEG imzasını kırmak için FFmpeg 2x supersampled
+    yumuşak yakınlaşma (Ken Burns, varsayılan %3.5) + stereo AAC sessiz ses üretir.
+    Başarısız olursa False döner ve üst katman klasik imageio yoluna düşer.
+    """
+    import subprocess
+    import imageio_ffmpeg
+
+    zoom = max(0.0, min(0.06, float(zoom_orani or 0.0)))
+    if zoom <= 0.0:
+        return False
+    frames = max(1, int(round(max(1.0, float(sure_sn)) * fps)))
+    ff = imageio_ffmpeg.get_ffmpeg_exe()
+    gecici_png = cikti_yolu.with_name(f"{cikti_yolu.stem}_src.png")
+    try:
+        kare.convert("RGB").save(gecici_png, format="PNG")
+        vf = (
+            f"scale=2160:3840:flags=lanczos,"
+            f"zoompan=z='1+{zoom:.4f}*on/{frames}':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d={frames}:s={HEDEF_GENISLIK}x{HEDEF_YUKSEKLIK}:fps={fps},"
+            f"format=yuv420p"
+        )
+        cmd = [
+            ff, "-y",
+            "-loop", "1", "-i", str(gecici_png),
+            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
+            "-vf", vf,
+            "-frames:v", str(frames),
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-color_range", "tv",
+            "-crf", "20", "-preset", "fast",
+            "-g", "60", "-keyint_min", "30", "-sc_threshold", "0",
+            "-c:a", "aac", "-b:a", "128k",
+            "-shortest", "-movflags", "+faststart",
+            str(cikti_yolu),
+        ]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return cikti_yolu.exists() and cikti_yolu.stat().st_size > 10_000
+    except Exception as e:
+        log.warning("Hafif hareket (zoompan) üretilemedi, sabit kareye düşülüyor: %s", e)
+        return False
+    finally:
+        gecici_png.unlink(missing_ok=True)
+
+
 def slaytlardan_reels_uret(
     gorsel_yollari: list[Path | str],
     cikti_yolu: Path | str | None = None,
@@ -298,6 +350,7 @@ def slaytlardan_reels_uret(
     gecis_suresi: float = 0.5,
     slayt_sureleri: list[float] | None = None,
     haberler: list[dict] | None = None,
+    hafif_hareket_orani: float = 0.0,
 ) -> Path:
     """
     Verilen slayt görsellerinden 1080x1920 MP4 Reels videosu üretir.
@@ -343,8 +396,16 @@ def slaytlardan_reels_uret(
     else:
         sureler = slayt_surelerini_hesapla(toplam_slayt, haberler=haberler)
 
-    log.info("Reels videosu üretiliyor: %s slayt -> %s (fps=%s, süreler=%s, toplam=%.1fs)",
-             toplam_slayt, cikti_yolu, fps, sureler, sum(sureler))
+    log.info("Reels videosu üretiliyor: %s slayt -> %s (fps=%s, süreler=%s, toplam=%.1fs, hareket=%.3f)",
+             toplam_slayt, cikti_yolu, fps, sureler, sum(sureler), float(hafif_hareket_orani or 0.0))
+
+    if toplam_slayt == 1 and float(hafif_hareket_orani or 0.0) > 0.0:
+        if _tek_kare_hafif_hareket_uret(
+            kareler_ham[0], cikti_yolu, sureler[0], fps=fps, zoom_orani=float(hafif_hareket_orani)
+        ):
+            log.info("Reels videosu (hafif hareket) oluşturuldu: %s (boyut: %.2f MB)",
+                     cikti_yolu, cikti_yolu.stat().st_size / (1024 * 1024))
+            return cikti_yolu
 
     gecis_kare_sayisi = max(1, int(fps * gecis_suresi)) if toplam_slayt > 1 else 0
 

@@ -675,9 +675,25 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
         )
         parcalar.append((cagri, cagri_bas))
 
+    hareket_orani = 0.0
+    g_ayar = (ayarlar or {}).get("genel") or {}
+    if n == 1 and bool(g_ayar.get("oto_reels_hareket_ab_aktif", False)):
+        ilk_id = (
+            haberler[0].get("id")
+            if haberler and isinstance(haberler[0], dict)
+            else (
+                haberler[0]["id"]
+                if haberler and hasattr(haberler[0], "keys") and "id" in haberler[0].keys()
+                else None
+            )
+        )
+        if ilk_id is not None and str(ilk_id).isdigit() and int(ilk_id) % 2 == 1:
+            hareket_orani = max(0.0, min(0.06, float(g_ayar.get("oto_reels_hareket_orani", 0.035))))
+
     sessiz_gecici = CIKTI / f"gecici_anlatim_{os.getpid()}_{int(time.time() * 1000)}.mp4"
     sessiz = Path(video.slaytlardan_reels_uret(dikey_gorseller, cikti_yolu=sessiz_gecici, fps=30, gecis_suresi=GECIS_SN,
-                                              slayt_sureleri=sureler, haberler=haberler))
+                                              slayt_sureleri=sureler, haberler=haberler,
+                                              hafif_hareket_orani=hareket_orani))
     anlatim = _anlatim_izi(parcalar, sum(sureler), sessiz.with_name(f"{sessiz.stem}_anlatim.wav")) if parcalar else None
     if sonuc is not None:
         sonuc["anlatim"] = bool(anlatim)

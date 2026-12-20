@@ -405,6 +405,9 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
   * **Kicker `"yurt dışı"` hatası (`src/hook_motoru.py`):** `yurt\s*dış\w*` temizlenerek `"CAR-T kanser"` haberine `"ÖĞRENCİLERİN DİKKATİNE"` basılması düzeltildi.
   * **Sıklık & `:51` kilidi (`config.yaml`, `scripts/son_dakika.py`):** `oto_min_aralik_saat: 3.5 → 2.5`, `oto_gece_baslangic_saat: 0.0 → 1.5` (en verimli `TR 23:00–01:30` penceresi açık), `oto_havuz_yedek_aktif: true` + `oto_havuz_yedek_saat: 4` (Gemini timeout/503 telafisi, bayat 12s yok), `oto_plan_min_dakika/maks_dakika: 18–46` + `_oto_yayin_jitter_bekle` (`oto_yayin_jitter_sn_maks: 360` sn).
   * **`#keşfet` kaldırma & caption çeşitliliği (`config.yaml`, `src/caption.py`):** IG/Reels için sabit `#keşfet` kaldırıldı (5 konuya özel etiket; YouTube `Shorts` korundu); `son_dakika_caption` haber `id % 4` ile 4 doğal açılış/soru biçimi döndürüyor (çift sarma idempotent).
+- **Faz 2 — IG Reels vs Carousel & Hafif Hareket A/B Testi (`config.yaml`, `src/slaytlar.py`, `src/video.py`, `src/ses.py`, `scripts/son_dakika.py`):**
+  * **Carousel kolu (`~%25`, rutin `7–8`, `id % 4 == 0`):** `slaytlar.son_dakika_uret(..., tek_sayfa_zorla=False)` ile gerçek 2–3 slaytlık `CAROUSEL_ALBUM` (`4:5`, `ig` kanalı) ve ~20–22 sn video üretir (`9+` acil haberler her zaman Reels'te kalır).
+  * **Hafif hareket kolu (`~%50`, tek slayt + `id % 2 == 1`):** `video._tek_kare_hafif_hareket_uret` FFmpeg `2x` supersampled `zoompan` (`%3.5` yavaş yakınlaşma, `yuv420p tv`, `~3 sn` render, `frame_diff: 0.01 → ~8–11`) ile donmuş JPEG imzasını kırar; `id % 4 == 2` (`~%25`) sabit kontrol kolu olarak kalır (`oto_reels_hareket_ab_aktif: true`, `oto_reels_hareket_orani: 0.035`). YouTube Shorts `+443%` kazandıran `11–13 sn` süresini korur.
 
 ### ✅ 15 ARALIK 2026 — ERİŞİM & KEŞFET OPTİMİZASYONU (`config.yaml`, `scripts/son_dakika.py`, `src/secim.py`, `src/ses.py`, `src/generate_text.py`)
 
