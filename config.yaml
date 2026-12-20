@@ -260,24 +260,26 @@ genel:
   # false yaparsan gece de insan onayı beklenir (eski davranış).
   gece_otomatik_yayin: false
 
-  # Akıllı Otomatik Yayın (15 Ara 2026 erişim optimizasyonu):
+  # Akıllı Otomatik Yayın (21 Ara 2026 erişim & sıklık kalibrasyonu):
   #   - Günlük oto-yayın kotası: 4 rutin haber (+1 acil 9+ payı => en fazla 5 oto/gün; elle onay serbest)
-  #   - İki rutin oto-yayın arası asgari 3.5 saat boşluk (9+ acil hariç)
-  #   - Gece sükûneti (TR 00:00–08:30): 7-8 rutin oto-yayın durur, yalnızca 9+ acil çıkar
-  #   - Rastgele plan gecikmesi (22–41 dk): robotik sabit dakika imzasını (:51) kırar
+  #   - İki rutin oto-yayın arası asgari 2.5 saat boşluk (9+ acil hariç)
+  #   - Gece sükûneti (TR 01:30–08:30): en verimli TR 23:00–01:30 penceresi açık kalır
+  #   - Plan gecikmesi (18–46 dk) + yayın anı jitter'ı (0–360 sn): */10 alarmının :51 imzasını kırar
   #   - Konu/kategori yasağı YOK; 8 puan için çoklu kaynak veya güçlü paylaşım çekimi aranır
   #   - 2 boş tur sonrası 3. turda çoklu kaynaklı/yüksek çekimli 7 puan devreye girer (6 ve altı asla çıkmaz)
-  #   - 12 saatlik bayat havuz kurtarma varsayılan kapalı (oto_havuz_yedek_aktif: false)
+  #   - Gemini 503/timeout kayıplarını telafi etmek için taze 4 saatlik havuz yedeği aktif (bayat 12s yok)
   otomatik_yayin_aktif: true
   oto_gunluk_azami: 4
   oto_acil_ek_pay: 1
-  oto_min_aralik_saat: 3.5
-  oto_gece_baslangic_saat: 0.0
+  oto_min_aralik_saat: 2.5
+  oto_gece_baslangic_saat: 1.5
   oto_gece_bitis_saat: 8.5
-  oto_plan_min_dakika: 22
-  oto_plan_maks_dakika: 41
+  oto_plan_min_dakika: 18
+  oto_plan_maks_dakika: 46
+  oto_yayin_jitter_sn_maks: 360
   oto_7p_bos_tur_esigi: 2
-  oto_havuz_yedek_aktif: false
+  oto_havuz_yedek_aktif: true
+  oto_havuz_yedek_saat: 4
 
   # 4 Büyükler maç önü İlk 11 kadro Carousel'i ve maç sonu sesli Reels + özet bülteni otomatik yayınlansın mı?
   # Haber otomasyonundan tamamen izole çalışır (sayaçları ve kotaları etkilemez).
@@ -1290,9 +1292,9 @@ sosyal:
   # tek doğru yol bir süre çalıştırıp erişimi karşılaştırmak.
   etkilesim_etiketleri:
     youtube: Shorts
-    reels: keşfet
+    reels: ""
     tiktok: keşfet
-    instagram: keşfet
+    instagram: ""
     facebook_reels: Reels
 
   # TikTok Content Posting API v2 üzerinden video paylaşılsın mı?

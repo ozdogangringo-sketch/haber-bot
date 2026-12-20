@@ -32,6 +32,7 @@ import random
 import re
 import sqlite3
 import sys
+import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -339,6 +340,9 @@ def planli_yayinlari_isle(con, ayarlar: dict) -> int:
                     pass
                 continue
 
+        if oto_mu:
+            _oto_yayin_jitter_bekle(ayarlar)
+
         try:
             kanallar = satir["yayin_kanallari"] if "yayin_kanallari" in satir.keys() else None
             basan_etiket = "otomatik (planlı)" if oto_mu else "zamanlanmış"
@@ -596,12 +600,14 @@ def _havuzdan_oto_yedekler(
     haric_idler: set[int],
     min_puan: int,
     limit: int = 8,
+    saat_penceresi: int = 4,
 ) -> list:
     """
-    Bu saatlik taze önerilerde uygun aday yoksa son 12 saatlik havuzdan
-    (örn. önceki turda geçici 429 alan 8+ puanlılar veya 2 tur tabanı için 7+lar)
+    Bu saatlik taze önerilerde uygun aday yoksa son `saat_penceresi` saatlik havuzdan
+    (varsayılan 4 saat — örn. önceki turda Gemini 503/timeout veya 429 alan 8+ puanlılar)
     henüz elenmemiş ve yayınlanmamış adayları döndürür.
     """
+    pencere = max(1, int(saat_penceresi))
     try:
         satirlar = list(con.execute(
             """SELECT * FROM haberler
@@ -611,10 +617,10 @@ def _havuzdan_oto_yedekler(
                  AND COALESCE(tur, '') != 'spor_otomatik'
                  AND (sadece_tur IS NULL OR sadece_tur = 0)
                  AND atlanma_zamani IS NULL
-                 AND yayin_tarihi >= datetime('now', '-12 hours')
+                 AND yayin_tarihi >= datetime('now', ?)
                ORDER BY COALESCE(onem_puani, 0) DESC, id DESC
                LIMIT 25""",
-            (min_puan,),
+            (min_puan, f"-{pencere} hours"),
         ))
     except Exception:                                   # noqa: BLE001
         return []
@@ -659,9 +665,9 @@ def _zaman_utc_coz(deger: str | None) -> datetime | None:
 
 
 def _oto_gece_sukunet_mi(ayarlar: dict, simdi_tr: datetime | None = None) -> bool:
-    """Rutin 7-8 oto-yayının durduğu gece sükûneti penceresi (varsayılan TR 00:00–08:30)."""
+    """Rutin 7-8 oto-yayının durduğu gece sükûneti penceresi (varsayılan TR 01:30–08:30)."""
     g = ayarlar.get("genel") or {}
-    bas = float(g.get("oto_gece_baslangic_saat", 0.0))
+    bas = float(g.get("oto_gece_baslangic_saat", 1.5))
     bit = float(g.get("oto_gece_bitis_saat", 8.5))
     if bas == bit:
         return False
@@ -728,13 +734,29 @@ def _son_yayindan_gecen_saat(con, simdi_utc: datetime | None = None) -> float:
 
 
 def _oto_plan_dakikasi_sec(ayarlar: dict) -> int:
-    """Robotik sabit dakika imzasını (:51) kırmak için rastgele gecikme (varsayılan 22–41 dk) seçer."""
+    """Robotik sabit dakika imzasını (:51) kırmak için rastgele gecikme (varsayılan 18–46 dk) seçer."""
     g = ayarlar.get("genel") or {}
-    min_dk = int(g.get("oto_plan_min_dakika", 22))
-    maks_dk = int(g.get("oto_plan_maks_dakika", 41))
+    min_dk = int(g.get("oto_plan_min_dakika", 18))
+    maks_dk = int(g.get("oto_plan_maks_dakika", 46))
     if min_dk > maks_dk:
         min_dk, maks_dk = maks_dk, min_dk
     return random.randint(max(5, min_dk), max(5, maks_dk))
+
+
+def _oto_yayin_jitter_bekle(ayarlar: dict) -> int:
+    """
+    Cloudflare KV */10 alarmının :50 -> :51 yuvarlama imzasını tamamen kırmak için
+    planlı oto-yayın öncesinde kısa rastgele saniye bekler (varsayılan 0–360 sn).
+    """
+    g = ayarlar.get("genel") or {}
+    maks_sn = max(0, int(g.get("oto_yayin_jitter_sn_maks", 0)))
+    if maks_sn <= 0:
+        return 0
+    bekle = random.randint(0, maks_sn)
+    if bekle > 0:
+        log.info("oto-yayın dakika jitter'ı: %d sn bekleniyor", bekle)
+        time.sleep(bekle)
+    return bekle
 
 
 def _oto_kalite_yeterli_mi(
@@ -1063,21 +1085,24 @@ def _oto_yayin_degerlendir(con, ayarlar: dict, uygunlar: list,
                     oto_sayac += 1
                     break
 
-    # 4. Aşama: Son 12 saatlik havuzdan kurtarma (15 Ara 2026 itibarıyla varsayılan kapalı;
-    # config.yaml -> genel.oto_havuz_yedek_aktif: true ile yeniden açılabilir)
+    # 4. Aşama: Taze havuzdan kurtarma (varsayılan 4 saat — Gemini 503/timeout kayıplarını telafi eder)
     if (
         havuz_yedek_aktif
         and oto_sayac == 0
         and not bekleyen_plan_var
         and not secili_8_veya_7_var
     ):
+        havuz_saat = int(g.get("oto_havuz_yedek_saat", 4))
         min_havuz_puan = (
             dokuz_esik
             if not rutin_izin
             else (7 if bos_tur >= bos_tur_esigi else esik_oto)
         )
         yedekler = _havuzdan_oto_yedekler(
-            con, haric_idler={h["id"] for h in sirali} | elendi_set, min_puan=min_havuz_puan
+            con,
+            haric_idler={h["id"] for h in sirali} | elendi_set,
+            min_puan=min_havuz_puan,
+            saat_penceresi=havuz_saat,
         )
         yedekler.sort(
             key=lambda h: (int(h["onem_puani"] or 0), secim.gizli_oncelik(h, ayarlar, mutabakat=1)),

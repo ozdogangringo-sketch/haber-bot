@@ -395,6 +395,17 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 21 ARALIK 2026 — OTOMASYON İZİ KIRMA, SIKLIK & BUG FIXLER (`config.yaml`, `scripts/son_dakika.py`, `src/otomatik_onay.py`, `src/hook_motoru.py`, `src/caption.py`)
+
+- **Canlı Ölçüm (`15–19 Ara`, `0d818927` sonrası):**
+  * **YouTube Shorts `%443` sıçradı:** `11–14 Ara` ortanca `23` (`21 sn`) → **`15–19 Ara` ortanca `125`** (`12 sn`, `0` sıfır izlenme, `2/9 ≥ 500`).
+  * **Instagram Reels:** `non-follower = %79`, etkileşim oranları sabit/artmış (`L/1k: 5.53 → 6.14`), shadowban yok; ancak `120` Reels'in `%72`'si `:51/:52`'de (`15–19 Ara`'da bile `4/9` `:51`), `%100`'ünde `#keşfet` ve aynı caption iskeleti vardı. Sıklık `0/2/3/2/2`'ye düştü.
+- **Uygulanan Düzeltmeler:**
+  * **K0 yalancı mükerrer (`src/otomatik_onay.py`):** `_K0_GENEL_KALIP` listesine genel haber fiilleri (`istifa`, `etti`, `edildi`, `oldu`, `geldi`, `verdi`, `aldı`, `açıklandı`, `duyurdu`, `karar`, `yeni`, `son`, `dakika`, `büyük`, `rekor` vb.) eklendi (`#887707` kreş istifasının Ferrari istifasıyla çarpışması engellendi).
+  * **Kicker `"yurt dışı"` hatası (`src/hook_motoru.py`):** `yurt\s*dış\w*` temizlenerek `"CAR-T kanser"` haberine `"ÖĞRENCİLERİN DİKKATİNE"` basılması düzeltildi.
+  * **Sıklık & `:51` kilidi (`config.yaml`, `scripts/son_dakika.py`):** `oto_min_aralik_saat: 3.5 → 2.5`, `oto_gece_baslangic_saat: 0.0 → 1.5` (en verimli `TR 23:00–01:30` penceresi açık), `oto_havuz_yedek_aktif: true` + `oto_havuz_yedek_saat: 4` (Gemini timeout/503 telafisi, bayat 12s yok), `oto_plan_min_dakika/maks_dakika: 18–46` + `_oto_yayin_jitter_bekle` (`oto_yayin_jitter_sn_maks: 360` sn).
+  * **`#keşfet` kaldırma & caption çeşitliliği (`config.yaml`, `src/caption.py`):** IG/Reels için sabit `#keşfet` kaldırıldı (5 konuya özel etiket; YouTube `Shorts` korundu); `son_dakika_caption` haber `id % 4` ile 4 doğal açılış/soru biçimi döndürüyor (çift sarma idempotent).
+
 ### ✅ 15 ARALIK 2026 — ERİŞİM & KEŞFET OPTİMİZASYONU (`config.yaml`, `scripts/son_dakika.py`, `src/secim.py`, `src/ses.py`, `src/generate_text.py`)
 
 - **Ölçülen Kök Neden (Canlı Instagram Graph API + YouTube Data API v3 + SQLite):**

@@ -99,7 +99,7 @@ def _etiket_anahtari(etiket: str) -> str:
 # sosyal.etkilesim_etiketleri ile ezilebilir.
 # ⚠️ HİÇBİRİ ÖLÇÜLMEDİ — bunlar inanç, veri değil. Bu yüzden koda
 # gömülmedi: ayarı değiştirmek tek satır.
-ETKILESIM_ETIKETLERI = {"youtube": "Shorts", "reels": "keşfet", "tiktok": "keşfet"}
+ETKILESIM_ETIKETLERI = {"youtube": "Shorts", "reels": "", "instagram": "", "tiktok": "keşfet"}
 
 
 def etiketleri_sec(
@@ -123,8 +123,10 @@ def etiketleri_sec(
     """
     s = (ayarlar or {}).get("sosyal", {}) or {}
     ozel = (s.get("etkilesim_etiketleri") or {})
-    etkilesim = (ozel.get(kanal) or ETKILESIM_ETIKETLERI.get(kanal) or "gündem")
-    etkilesim = etkilesim.strip().lstrip("#")
+    if kanal in ozel and ozel[kanal] is not None:
+        etkilesim = str(ozel[kanal]).strip().lstrip("#")
+    else:
+        etkilesim = str(ETKILESIM_ETIKETLERI.get(kanal, "")).strip().lstrip("#")
 
     sabit = {_etiket_anahtari(e) for e in SABIT_HASHTAGLER}
     hepsi = _hashtaglari_birlestir(haberler)
@@ -165,27 +167,30 @@ def etiketleri_sec(
         if sirali:
             habere_ozel = sirali
 
-    secilen = habere_ozel[: HASHTAG_ADEDI - 1]
+    ozel_limit = HASHTAG_ADEDI - 1 if etkilesim else HASHTAG_ADEDI
+    secilen = habere_ozel[:ozel_limit]
 
     # Yetmezse sabit etiketlerle tamamla (etkileşim etiketini tekrarlama).
-    if len(secilen) < HASHTAG_ADEDI - 1:
-        goruldu = {_etiket_anahtari(e) for e in secilen} | {_etiket_anahtari(etkilesim)}
+    if len(secilen) < ozel_limit:
+        goruldu = {_etiket_anahtari(e) for e in secilen}
+        if etkilesim:
+            goruldu.add(_etiket_anahtari(etkilesim))
         for e in SABIT_HASHTAGLER:
-            if len(secilen) >= HASHTAG_ADEDI - 1:
+            if len(secilen) >= ozel_limit:
                 break
             if _etiket_anahtari(e) not in goruldu:
                 goruldu.add(_etiket_anahtari(e))
                 secilen.append(e)
 
-    # Etkileşim etiketi EN SONA değil, listeye eklenir; zaten seçilmişse
-    # tekrarlanmaz ve yerine bir haber etiketi daha alınır.
-    if _etiket_anahtari(etkilesim) not in {_etiket_anahtari(e) for e in secilen}:
-        secilen.append(etkilesim)
-    else:
-        for e in habere_ozel[HASHTAG_ADEDI - 1:]:
-            if _etiket_anahtari(e) not in {_etiket_anahtari(x) for x in secilen}:
-                secilen.append(e)
-                break
+    # Etkileşim etiketi tanımlıysa ekle; zaten seçilmişse tekrarlama ve yerine bir haber etiketi daha al.
+    if etkilesim:
+        if _etiket_anahtari(etkilesim) not in {_etiket_anahtari(e) for e in secilen}:
+            secilen.append(etkilesim)
+        else:
+            for e in habere_ozel[ozel_limit:]:
+                if _etiket_anahtari(e) not in {_etiket_anahtari(x) for x in secilen}:
+                    secilen.append(e)
+                    break
 
     return secilen[:HASHTAG_ADEDI]
 
@@ -252,16 +257,19 @@ def atif_bloku(sonuclar: list[dict]) -> str:
     return "\n".join(satirlar)
 
 
-def _caption_govde_temizle(ham_govde: str) -> str:
+def _caption_govde_temizle(ham_govde: str, baslik: str = "") -> str:
     """Önceden biçimlendirilmiş caption yeniden okunursa başlık/altbilgi satırlarını ayıklar."""
     govde = filtre.markdown_temizle(filtre.kacislari_coz((ham_govde or "").strip())).strip()
+    baslik_norm = (baslik or "").strip().lower()
     if govde and any(isaret in govde for isaret in ("📌", "💡", "🔎", "🗓️", "Kaynak:")):
         temiz_parcalar = []
-        for p in govde.split("\n\n"):
+        for idx, p in enumerate(govde.split("\n\n")):
             p_strip = p.strip()
             if not p_strip:
                 continue
-            if p_strip.startswith(("🔴", "📌", "🗣️", "🔎", "💡", "🗓️", "⏭️", "💬")):
+            if p_strip.startswith(("🔴", "📌", "▪ ", "• ", "🗣️", "🔎", "💡", "🗓️", "⏭️", "💬")):
+                continue
+            if idx == 0 and baslik_norm and p_strip.lower() == baslik_norm:
                 continue
             if p_strip.startswith(("Kaynak:", "Foto:", "Temsili görseller:")):
                 continue
@@ -320,7 +328,7 @@ def son_dakika_caption(
     tek_sayfa = bool(((ayarlar or {}).get("genel") or {}).get("haber_tek_sayfa", True))
     baslik = (h_dict.get("ig_baslik") or h_dict.get("baslik_orj") or "").strip()
 
-    govde = _caption_govde_temizle(h_dict.get("ig_caption") or "")
+    govde = _caption_govde_temizle(h_dict.get("ig_caption") or "", baslik=baslik)
     detay_temiz = filtre.markdown_temizle(filtre.kacislari_coz((h_dict.get("detay_metni") or "").strip())).strip()
     if not govde or len(govde) < 60:
         if detay_temiz:
@@ -365,10 +373,16 @@ def son_dakika_caption(
                     .get("son_dakika_etiket_esigi", 9))
     son_dakika_mi = (h_dict.get("onem_puani") or 0) >= etiket_esigi
 
+    # Şablon/otomasyon izini azaltmak için haber ID'sine göre doğal açılış ve soru öneki varyasyonu.
+    _hid = h_dict.get("id")
+    varyant = int(_hid) % 4 if str(_hid or "").isdigit() else 0
+    baslik_onekleri = ("📌 ", "", "▪ ", "")
+    baslik_onek = baslik_onekleri[varyant]
+
     ust_parcalar = []
     if son_dakika_mi:
         ust_parcalar.append("🔴 SON DAKİKA")
-    ust_parcalar.append(f"📌 {baslik}")
+    ust_parcalar.append(f"{baslik_onek}{baslik}")
 
     ek_parcalar = []
     if alinti_satiri:
@@ -393,7 +407,8 @@ def son_dakika_caption(
             soru = soru[0].upper() + soru[1:]
             if not soru.endswith(("?", "!", ".")):
                 soru += "?"
-            ek_parcalar.append(f"💬 {soru}")
+            soru_onek = "💬 " if varyant == 0 else ("• " if varyant == 2 else "")
+            ek_parcalar.append(f"{soru_onek}{soru}")
 
     kuyruk_parcalar = []
     kaynak_adi = kaynak_gosterim_adi(h_dict.get("kaynak", ""), ayarlar or {})

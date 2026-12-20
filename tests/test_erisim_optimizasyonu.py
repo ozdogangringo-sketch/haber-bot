@@ -173,12 +173,14 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         self.assertGreater(son_dakika._son_yayindan_gecen_saat(con, simdi_utc=simdi_tr.astimezone(timezone.utc)), 100.0)
 
     def test_gece_sukuneti_rutini_durdurur_9_acili_gecirir(self):
-        """TR 00:00–08:30 arasında rutin 8 puan durur, 9+ acil çıkar; 08:30 sonrası rutin açılır."""
+        """TR 01:30–08:30 arasında rutin 8 puan durur, 9+ acil çıkar; 23:30 ve 08:30 sonrası rutin açılır."""
         con = _db()
+        gece_gec_tr = datetime(2026, 12, 15, 23, 30, tzinfo=TR_TZ)
         gece_tr = datetime(2026, 12, 15, 2, 15, tzinfo=TR_TZ)
         sabah_sinir_tr = datetime(2026, 12, 15, 8, 29, tzinfo=TR_TZ)
         gunduz_tr = datetime(2026, 12, 15, 8, 30, tzinfo=TR_TZ)
 
+        self.assertFalse(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=gece_gec_tr))
         self.assertTrue(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=gece_tr))
         self.assertTrue(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=sabah_sinir_tr))
         self.assertFalse(son_dakika._oto_gece_sukunet_mi(AYARLAR, simdi_tr=gunduz_tr))
@@ -207,7 +209,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
                 isaret_gunduz, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {201: 3})
                 self.assertIn(201, isaret_gunduz)
                 self.assertEqual(len(planli), 1)
-                self.assertTrue(22 <= planli[0][1] <= 41)
+                self.assertTrue(18 <= planli[0][1] <= 46)
 
     def test_asgari_3_5_saat_aralik_ve_ayni_turda_yigilma_engeli(self):
         """Son yayından 2 saat geçtiyse rutin 8 bekler; 4 saat geçince çıkar; 9+ aralığı aşar ama yanına 8 yığmaz."""
@@ -317,30 +319,46 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         )
 
     def test_bayat_havuz_varsayilan_kapali_ve_jitter_araligi(self):
-        """12 saatlik bayat havuz kurtarma varsayılan kapalıdır; plan dakikası 22–41 dk arasında değişir."""
+        """Havuz kurtarma 4 saatle sınırlıdır (bayat 6+ saatlik haber alınmaz); plan gecikmesi 18–46 dk arasındadır."""
         con = _db()
         simdi_tr = datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ)
-        _haber_ekle(con, hid=501, baslik="2 saat önce önerilmiş havuz haberi", puan=8, paylasim=8, durum="metin_hazir")
+        _haber_ekle(con, hid=501, baslik="6 saat önce önerilmiş bayat havuz haberi", puan=8, paylasim=8, durum="metin_hazir")
+        _haber_ekle(con, hid=503, baslik="2 saat önce önerilmiş taze havuz haberi", puan=8, paylasim=8, durum="metin_hazir")
         h_6 = _haber_ekle(con, hid=502, baslik="6 puanlık sıradan kültür etkinliği", puan=6, paylasim=5, durum="yeni")
-        con.execute("UPDATE haberler SET oneri_gonderildi = 1, yayin_tarihi = datetime('now', '-2 hours') WHERE id = 501")
+        con.execute("UPDATE haberler SET oneri_gonderildi = 1, yayin_tarihi = datetime('now', '-6 hours') WHERE id = 501")
+        con.execute("UPDATE haberler SET oneri_gonderildi = 1, yayin_tarihi = datetime('now', '-2 hours') WHERE id = 503")
         con.commit()
 
+        # Bayat 6 saatlik haber gelmemeli, taze 2 saatlik haber gelmeli
+        yedekler = son_dakika._havuzdan_oto_yedekler(con, haric_idler=set(), min_puan=8, saat_penceresi=4)
+        self.assertEqual([r["id"] for r in yedekler], [503])
+
+        # Kapalı moda çekilirse hiçbiri gelmemeli
+        ayarlar_kapali = {**AYARLAR, "genel": {**AYARLAR["genel"], "oto_havuz_yedek_aktif": False}}
         with patch.object(son_dakika, "_tr_simdi", return_value=simdi_tr), \
              patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])):
-            isaret, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h_6], {502: 1})
+            isaret, _ = son_dakika._oto_yayin_degerlendir(con, ayarlar_kapali, [h_6], {502: 1})
             self.assertEqual(isaret, {})
 
-        ornekler = {son_dakika._oto_plan_dakikasi_sec(AYARLAR) for _ in range(40)}
-        self.assertTrue(all(22 <= d <= 41 for d in ornekler))
+        ornekler = {son_dakika._oto_plan_dakikasi_sec(AYARLAR) for _ in range(50)}
+        self.assertTrue(all(18 <= d <= 46 for d in ornekler))
         self.assertGreater(len(ornekler), 1, "Plan gecikmesi sabit değil rastgele olmalı")
+
+        with patch.object(son_dakika.time, "sleep") as m_sleep, \
+             patch.object(son_dakika.random, "randint", return_value=125):
+            sn = son_dakika._oto_yayin_jitter_bekle(AYARLAR)
+        self.assertEqual(sn, 125)
+        m_sleep.assert_called_once_with(125)
 
     def test_video_suresi_sikilastirma_ve_reels_koruma_sozlesmesi(self):
         """Sıkı tempo (10-13 sn) ayarları, kısa CTA, 11 kelime özet ve IG REELS kanalı korunur."""
         self.assertEqual(AYARLAR["genel"]["oto_gunluk_azami"], 4)
         self.assertEqual(AYARLAR["genel"]["oto_acil_ek_pay"], 1)
-        self.assertEqual(AYARLAR["genel"]["oto_min_aralik_saat"], 3.5)
-        self.assertFalse(AYARLAR["genel"]["oto_havuz_yedek_aktif"])
+        self.assertEqual(AYARLAR["genel"]["oto_min_aralik_saat"], 2.5)
+        self.assertEqual(AYARLAR["genel"]["oto_gece_baslangic_saat"], 1.5)
+        self.assertTrue(AYARLAR["genel"]["oto_havuz_yedek_aktif"])
+        self.assertEqual(AYARLAR["genel"]["oto_havuz_yedek_saat"], 4)
         self.assertEqual(AYARLAR["seslendirme"]["ayarlar"]["speed"], 1.26)
         self.assertEqual(AYARLAR["seslendirme"]["kapanis_cagrisi"], "Takipte kalın.")
         self.assertEqual(ses.ANLATIM_ONCESI_SN, 0.15)
@@ -348,6 +366,84 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         self.assertEqual(ses.CAGRI_ARASI_SN, 0.2)
         self.assertIn("en fazla 11 kelime", generate_text.PROMPT)
         self.assertIn("reels", otomatik_onay.OTO_YAYIN_KANALLARI)
+
+    def test_k0_genel_fiil_kicker_yurtdisi_ve_caption_cesitliligi(self):
+        """K0 yalancı mükerrer engeli, yurt dışı kicker istisnası, #keşfet kaldırma ve caption çeşitliliği."""
+        from src import caption, hook_motoru
+
+        # 1) K0: 'istifa, etti' iki tamamen farklı haberi aynı saymamalı; gerçek mükerreri yakalamalı
+        con = _db()
+        _haber_ekle(
+            con, hid=601, baslik="Fred Vasseur Ferrari takım patronluğundan istifa etti",
+            puan=8, durum="yayinlandi", son_dakika_flag=1,
+            gonderim_utc=datetime.now(timezone.utc) - timedelta(hours=3),
+        )
+        h_kres = {
+            "id": 602,
+            "ig_baslik": "İş yerinde kreş yok diye istifa etti! Yargıtay tazminat tartışması",
+            "baslik_orj": "İş yerinde kreş yok diye istifa etti! Yargıtay tazminat tartışması",
+        }
+        h_ferrari = {
+            "id": 603,
+            "ig_baslik": "Ferrari'de şok: Fred Vasseur görevinden ayrıldı",
+            "baslik_orj": "Ferrari'de şok: Fred Vasseur görevinden ayrıldı",
+        }
+        with patch.object(secim, "_instagram_gecmisi", return_value=[]):
+            ok_kres, neden_kres = otomatik_onay.katman0_mukerrer_denetimi(con, h_kres, AYARLAR)
+            ok_ferrari, _ = otomatik_onay.katman0_mukerrer_denetimi(con, h_ferrari, AYARLAR)
+        self.assertTrue(ok_kres, neden_kres)
+        self.assertFalse(ok_ferrari)
+
+        # 2) hook_motoru: 'yurt dışında' -> 'ÖĞRENCİLERİN DİKKATİNE' OLMAMALI; gerçek yurt -> OLMALI
+        k_kanser = hook_motoru.hook_olustur({
+            "kategori": "bilim",
+            "kanca": "YURT DIŞINDA 850 BİN AVRO",
+            "ig_baslik": "Türkiye'de CAR-T hücre tedavisiyle 15 kan kanseri hastası sağlığına kavuştu",
+            "slayt_ozet": "Yurt dışında 850 bin avroyu bulan tedavi kamu merkezinde uygulandı.",
+            "onem_puani": 8,
+        })
+        self.assertIsNotNone(k_kanser)
+        self.assertNotIn("ÖĞRENCİ", (k_kanser.get("kicker") or "").upper())
+
+        k_kyk = hook_motoru.hook_olustur({
+            "kategori": "turkiye",
+            "kanca": "KAYITLAR BAŞLADI",
+            "ig_baslik": "KYK yurt başvuruları başladı",
+            "slayt_ozet": "Üniversite öğrencileri için yurt kayıtları 15 Eylül'e kadar sürecek.",
+            "onem_puani": 8,
+        })
+        self.assertIsNotNone(k_kyk)
+        self.assertIn("ÖĞRENCİ", (k_kyk.get("kicker") or "").upper())
+
+        # 3) Hashtag: Instagram & Reels sabit #keşfet almaz, 5 konuya özel etiket seçer; YouTube Shorts kalır
+        haber_t = {"ig_hashtag": "sağlık, kanser, tedavi, tıp, bilim, ankara"}
+        rl_tags = caption.etiketleri_sec([haber_t], kanal="reels", ayarlar=AYARLAR)
+        ig_tags = caption.etiketleri_sec([haber_t], kanal="instagram", ayarlar=AYARLAR)
+        yt_tags = caption.etiketleri_sec([haber_t], kanal="youtube", ayarlar=AYARLAR)
+        self.assertEqual(len(rl_tags), 5)
+        self.assertNotIn("keşfet", rl_tags)
+        self.assertNotIn("keşfet", ig_tags)
+        self.assertEqual(yt_tags[-1], "Shorts")
+
+        # 4) Caption çeşitliliği + çift sarma idempotence tüm 4 varyantta çalışmalı
+        ciktilar = []
+        for hid in (12, 13, 14, 15):
+            h_var = {
+                "id": hid,
+                "kaynak": "TRT Haber",
+                "ig_baslik": "Test manşeti burada yer alıyor",
+                "ig_caption": "Bu haberin ayrıntılı gövde metni yeterince uzun ve açık şekilde burada yazılmıştır.",
+                "etkilesim_sorusu": "Bu konuda siz ne düşünüyorsunuz",
+                "ig_hashtag": "ekonomi, vergi, banka, faiz, meclis",
+                "onem_puani": 8,
+            }
+            ilk = caption.son_dakika_caption(h_var, [], AYARLAR)
+            ikinci = caption.son_dakika_caption(dict(h_var, ig_caption=ilk), [], AYARLAR)
+            self.assertEqual(ilk.count("Test manşeti burada yer alıyor"), 1)
+            self.assertEqual(ikinci.count("Test manşeti burada yer alıyor"), 1)
+            self.assertNotIn("#keşfet", ilk)
+            ciktilar.append(ilk.splitlines()[0])
+        self.assertGreater(len(set(ciktilar)), 1, "Açılış şablonu tüm gönderilerde birebir aynı olmamalı")
 
 
 if __name__ == "__main__":

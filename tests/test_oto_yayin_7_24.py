@@ -216,7 +216,7 @@ class TestOtoYayin724(unittest.TestCase):
         self.assertFalse(yayin2)
         self.assertEqual(len(planli2), 1)
         self.assertEqual(planli2[0][0], 22)
-        self.assertTrue(22 <= planli2[0][1] <= 41, f"jitter aralığı dışı: {planli2[0][1]}")
+        self.assertTrue(18 <= planli2[0][1] <= 46, f"jitter aralığı dışı: {planli2[0][1]}")
         self.assertEqual(len(isaret2), 1)
 
         con3 = _db()
@@ -241,7 +241,7 @@ class TestOtoYayin724(unittest.TestCase):
             isaret_7, _ = son_dakika._oto_yayin_degerlendir(con3, AYARLAR, [h7, h6], {31: 2, 32: 1})
             self.assertEqual(len(planli3), 1)
             self.assertEqual(planli3[0][0], 31)
-            self.assertTrue(22 <= planli3[0][1] <= 41)
+            self.assertTrue(18 <= planli3[0][1] <= 46)
             self.assertNotIn(32, isaret_7)
 
         con4 = _db()
@@ -322,11 +322,13 @@ class TestOtoYayin724(unittest.TestCase):
 
         # Kendi bekleyen satırı yüzünden kendini mükerrer sanıp durdurmamalı!
         with patch.object(secim, "_instagram_gecmisi", return_value=[]), \
+             patch.object(son_dakika, "_oto_yayin_jitter_bekle", return_value=0) as m_jitter, \
              patch.object(onay_isle, "yayinla") as m_yayin_ok, \
              patch.object(telegram_bot, "sonucu_yaz"):
             yayinlanan_adet = son_dakika.planli_yayinlari_isle(con, AYARLAR)
             self.assertEqual(yayinlanan_adet, 1)
             self.assertTrue(m_yayin_ok.called)
+            self.assertTrue(m_jitter.called)
         self.assertFalse(otomatik_onay.oto_planli_mi(con, 4455))
 
         # Ayrı bir yayınlanmış mükerrer haber varsa K0 gerçekten durdurmalı
@@ -452,7 +454,7 @@ class TestOtoYayin724(unittest.TestCase):
             isaret_ok, _ = son_dakika._oto_yayin_degerlendir(con_p, ayarlar_havuz, [h_6], {302: 1})
         self.assertEqual(len(planli_h), 1)
         self.assertEqual(planli_h[0][0], 301)
-        self.assertTrue(22 <= planli_h[0][1] <= 41)
+        self.assertTrue(18 <= planli_h[0][1] <= 46)
         self.assertIn(301, isaret_ok)
         con_p.close()
 
@@ -539,7 +541,7 @@ class TestOtoYayin724(unittest.TestCase):
 
         self.assertEqual(len(planli), 1)
         self.assertEqual(planli[0][0], 505)
-        self.assertTrue(22 <= planli[0][1] <= 41)
+        self.assertTrue(18 <= planli[0][1] <= 46)
         self.assertEqual(planli[0][2], "3 tur kuralı · 7 puan")
         self.assertIn(505, isaret)
         elendi = son_dakika._oto_elendi_oku(con)

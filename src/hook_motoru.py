@@ -637,13 +637,14 @@ def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
     # ⚠️ "SON DAKİKA" İBARESİ PUANA BAĞLI — eşik config → son_dakika_etiket_esigi: 9.
     # ⚠️ İÇİ BOŞ KICKER'LAR KALDIRILDI ("DİKKAT ÇEKEN GELİŞME", "TARİHİ BAŞARI" vb.).
     # Uyacak etiket yoksa kicker BOŞ kalır ve satır hiç çizilmez.
+    metin_ogrenci = re.sub(r"\byurt\s*dış\w*\b", " ", metin_tum)
     if acil_haber and _son_dakika_esigini_geciyor(haber):
         kicker = "● SON DAKİKA GELİŞMESİ"
     elif kategori == "spor":
         kicker = "● SPOR GÜNDEMİ"
     elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["savunma", "siha", "iha", "tusaş", "tsk", "nato", "baykar", "aselsan", "uçağı", "savaş uçağı"]):
         kicker = "● SAVUNMA SANAYİİ"
-    elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["öğrenci", "öğrenciler", "yurt", "yurtlar", "ösym", "dgs", "yks", "kyk", "burs", "burslar", "üniversite", "sınav"]):
+    elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_ogrenci) for w in ["öğrenci", "öğrenciler", "yurt", "yurtlar", "ösym", "dgs", "yks", "kyk", "burs", "burslar", "üniversite", "sınav"]):
         kicker = "● ÖĞRENCİLERİN DİKKATİNE"
     elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["zam", "enflasyon", "bist", "faiz", "dolar", "euro", "petrol", "altın", "mevduat"]):
         kicker = "● PİYASA & EKONOMİ"

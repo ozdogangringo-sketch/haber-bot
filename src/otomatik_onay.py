@@ -407,6 +407,9 @@ def katman4_riskli_kategori(haber) -> tuple[bool, str]:
 _K0_GENEL_KALIP = {
     "hayatını", "kaybetti", "yaşamını", "yitirdi", "vefat", "yaşında",
     "gözaltına", "alındı", "tutuklandı", "soruşturma", "başlatıldı",
+    "istifa", "etti", "edildi", "oldu", "geldi", "verdi", "aldı",
+    "açıklandı", "duyurdu", "karar", "kararı", "yeni", "son", "dakika",
+    "büyük", "rekor", "başladı", "bitti", "çıktı",
 }
 
 
