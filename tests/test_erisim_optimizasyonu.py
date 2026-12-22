@@ -397,7 +397,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         # 2) hook_motoru: 'yurt dışında' -> 'ÖĞRENCİLERİN DİKKATİNE' OLMAMALI; gerçek yurt -> OLMALI
         k_kanser = hook_motoru.hook_olustur({
             "kategori": "bilim",
-            "kanca": "YURT DIŞINDA 850 BİN AVRO",
+            "kanca": "ANKARA'DA İLK UYGULAMA",
             "ig_baslik": "Türkiye'de CAR-T hücre tedavisiyle 15 kan kanseri hastası sağlığına kavuştu",
             "slayt_ozet": "Yurt dışında 850 bin avroyu bulan tedavi kamu merkezinde uygulandı.",
             "onem_puani": 8,
@@ -523,6 +523,64 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             ses.anlatimli_video_uret([src_img], [{"id": 402, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
             ses.anlatimli_video_uret([src_img, src_img], [{"id": 401, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
         self.assertEqual(yakalanan, [0.035, 0.0, 0.0])
+
+    def test_kanca_ozet_tekrari_kicker_hap_ve_puanlama_timeout(self):
+        """Kanca özet tekrarını eler, parlak zeminde kicker hapı çizer ve puanlama 35 sn timeout kullanır."""
+        from unittest.mock import MagicMock
+        from src import hook_motoru
+
+        # 1) BDDK ve CAR-T tekrar eden kancalar elenmeli
+        h_bddk = hook_motoru.hook_olustur({
+            "kategori": "ekonomi",
+            "kanca": "48 AY YAPILANDIRMA İMKANI GELDİ",
+            "ig_baslik": "BDDK kredi vadelerini uzattı: 250 bin ₺'ye kadar 36 ay vade geldi",
+            "slayt_ozet": "Kredi kartı ve ihtiyaç borçlarına 48 aya kadar yapılandırma sağlandı.",
+            "onem_puani": 9,
+        })
+        self.assertIsNone(h_bddk)
+
+        h_cart = hook_motoru.hook_olustur({
+            "kategori": "bilim",
+            "kanca": "YURT DIŞINDA 850 BİN AVRO",
+            "ig_baslik": "Türkiye'de CAR-T hücre tedavisiyle 15 kan kanseri hastası sağlığına kavuştu",
+            "slayt_ozet": "Yurt dışında 850 bin avroyu bulan tedavi kamu merkezinde uygulandı.",
+            "onem_puani": 8,
+        })
+        self.assertIsNone(h_cart)
+
+        # Farklı bilgi katan kanca geçmeli
+        h_yeni = hook_motoru.hook_olustur({
+            "kategori": "ekonomi",
+            "kanca": "1 OCAKTA BAŞLIYOR",
+            "ig_baslik": "Yeni destek paketi Resmi Gazete'de yayımlandı",
+            "slayt_ozet": "Başvurular e-Devlet üzerinden alınacak.",
+            "onem_puani": 8,
+        })
+        self.assertIsNotNone(h_yeni)
+
+        # 2) Beyaz zeminde kicker arkasına koyu yarı saydam hap çizilmeli
+        beyaz = Image.new("RGB", (1080, 1920), (250, 250, 250))
+        cizili = hook_motoru.ciz_minimal_vurgu(
+            beyaz, x=74, y=600, kicker="● SAĞLIK GÜNDEMİ", t1="YENİ TEDAVİ", t2="ONAYLANDI"
+        )
+        # Hapın sol üst iç bölgesinden bir piksel beyaz değil koyulaşmış olmalı
+        ornek_px = cizili.getpixel((80, 608))
+        self.assertLess(sum(ornek_px) / 3.0, 120, f"Kicker arka hapı yeterince koyu değil: {ornek_px}")
+
+        # 3) basliklari_puanla 35 sn timeout kullanmalı
+        r_ok = MagicMock()
+        r_ok.status_code = 200
+        r_ok.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": '{"puanlar": [{"no": 1, "puan": 8, "paylasim": 7}]}'}]}}]
+        }
+        with patch.object(generate_text, "_anahtarlar", return_value=[("birincil", "k")]), \
+             patch.object(generate_text.requests, "post", return_value=r_ok) as m_post:
+            sonuc = generate_text.basliklari_puanla(
+                [{"id": 1, "kaynak": "TRT", "baslik_orj": "Test", "ozet_orj": "Özet"}],
+                AYARLAR,
+            )
+        self.assertEqual(sonuc, {1: (8, 7)})
+        self.assertEqual(m_post.call_args.kwargs["timeout"], 35)
 
 
 if __name__ == "__main__":

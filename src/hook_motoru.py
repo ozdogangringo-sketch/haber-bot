@@ -341,9 +341,9 @@ def ciz_minimal_vurgu(
     t2 = _kirp(t2, f_title, minimal_alan)
     kicker = _kirp(kicker, f_kicker, minimal_alan)
 
-    # ⚠️ Kicker boşsa satır YERİ DE ayrılmıyor — yoksa üstte 36 piksellik
-    # sebepsiz bir boşluk kalır ve kanca yine havada durur.
-    ust = 36 if kicker else 0
+    # ⚠️ Kicker boşsa satır YERİ DE ayrılmıyor — yoksa üstte boşluk kalır.
+    # Kicker varsa parlak/beyaz zemin üstünde okunması için koyu yarı saydam hap (pill) çizilir.
+    ust = 48 if kicker else 0
 
     # ⚠️ SATIR ARALIĞI PUNTOYLA ORANTILI OLMALI — sabit 70 kodluydu ve o
     # sayı tam olarak `64 × 1.1` idi, yani orantının kendisi elle
@@ -355,17 +355,46 @@ def ciz_minimal_vurgu(
 
     shadow = Image.new("RGBA", (minimal_alan + 60, govde_h + 60), (0, 0, 0, 0))
     sdraw = ImageDraw.Draw(shadow)
-    if kicker:
-        sdraw.text((30, 20), kicker, font=f_kicker, fill=(0, 0, 0, 255))
     sdraw.text((30, 20 + ust), t1, font=f_title, fill=(0, 0, 0, 255))
     if t2:
         sdraw.text((30, 20 + ust + satir_y), t2, font=f_title, fill=(0, 0, 0, 255))
     shadow = shadow.filter(ImageFilter.GaussianBlur(14))
     out.paste(shadow, (x - 30, y - 20), shadow)
 
-    draw = ImageDraw.Draw(out)
     if kicker:
-        draw.text((x, y), kicker, font=f_kicker, fill=renk)
+        katman = Image.new("RGBA", out.size, (0, 0, 0, 0))
+        kdraw = ImageDraw.Draw(katman)
+        bbox = kdraw.textbbox((x, y), kicker, font=f_kicker)
+        pad_x, pad_y = 14, 7
+        px1 = max(0, bbox[0] - pad_x)
+        py1 = max(0, bbox[1] - pad_y)
+        px2 = min(out.width - 1, bbox[2] + pad_x)
+        py2 = min(out.height - 1, bbox[3] + pad_y)
+        kdraw.rounded_rectangle(
+            [px1, py1, px2, py2],
+            radius=max(10, (py2 - py1) // 2),
+            fill=(8, 12, 20, 185),
+            outline=(255, 255, 255, 36),
+            width=1,
+        )
+        # Hapın sol kenarını başlık hizasıyla (x) eşitlemek için metni içeri kaydır.
+        kayma = x - px1
+        if kayma > 0 and px2 + kayma < out.width:
+            katman = Image.new("RGBA", out.size, (0, 0, 0, 0))
+            kdraw = ImageDraw.Draw(katman)
+            kdraw.rounded_rectangle(
+                [x, py1, px2 + kayma, py2],
+                radius=max(10, (py2 - py1) // 2),
+                fill=(8, 12, 20, 185),
+                outline=(255, 255, 255, 36),
+                width=1,
+            )
+            kdraw.text((x + kayma, y), kicker, font=f_kicker, fill=renk)
+        else:
+            kdraw.text((x, y), kicker, font=f_kicker, fill=renk)
+        out = Image.alpha_composite(out.convert("RGBA"), katman).convert(out.mode)
+
+    draw = ImageDraw.Draw(out)
     draw.text((x, y + ust), t1, font=f_title, fill=WHITE)
     if t2:
         draw.text((x, y + ust + satir_y), t2, font=f_title, fill=renk)
@@ -529,14 +558,44 @@ def _basliktan_farkli_mi(t1: str, t2: str, baslik: str,
     # `dogrula._sadelestir` projenin ortak normalizeri — altıncı bir
     # varyant yazma.
     def _kelimeler(metin):
-        return {k for k in _re.findall(r"\w+", dogrula._sadelestir(metin or ""))
-                if len(k) > 2}
+        return {
+            k for k in _re.findall(r"\w+", dogrula._sadelestir(metin or ""))
+            if len(k) > 2 or k.isdigit()
+        }
 
     kanca = _kelimeler(f"{t1} {t2}")
     if not kanca:
         return False
-    ortak = len(kanca & _kelimeler(baslik)) / len(kanca)
+    hedef_kelimeler = _kelimeler(baslik)
+    ortak_kume = kanca & hedef_kelimeler
+    ortak = len(ortak_kume) / len(kanca)
     return ortak < azami_ortusme
+
+
+def _ozetten_farkli_mi(t1: str, t2: str, ozet: str) -> bool:
+    """
+    Kanca `slayt_ozet` bilgisini birebir tekrar ediyorsa eler.
+    Aynı sayı + aynı anlamlı içerik sözcüğü (örn. "48" + "yapılandırma")
+    ya da %55+ kelime örtüşmesi varsa kanca yeni bilgi katmıyor demektir.
+    """
+    if not (ozet or "").strip():
+        return True
+    if not _basliktan_farkli_mi(t1, t2, ozet, azami_ortusme=0.55):
+        return False
+    import re as _re
+    from . import dogrula
+
+    def _parcala(metin):
+        norm = dogrula._sadelestir(metin or "")
+        sayilar = {s for s in _re.findall(r"\d+", norm) if not _re.fullmatch(r"(19|20)\d{2}", s)}
+        sozcukler = {w for w in _re.findall(r"\w+", norm) if len(w) >= 4 and not w.isdigit()}
+        return sayilar, sozcukler
+
+    ks, kw = _parcala(f"{t1} {t2}")
+    os_, ow = _parcala(ozet)
+    if ks and (ks & os_) and (kw & ow):
+        return False
+    return True
 
 
 def _baslikta_sayi_var_mi(baslik: str) -> bool:
@@ -683,13 +742,14 @@ def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
             unit_part = ""
 
     # 3. ÖNCELİK: Gemini kanca alanı (gövdeden gelen merak/etki detayı)
+    ozet_ham = (haber.get("slayt_ozet") or "").strip()
     kanca_ham = (haber.get("kanca") or "").strip()
     if kanca_ham:
         kanca = _gorsel_filtrele(kanca_ham, ayarlar)
         t1, t2 = _dengeli_bol(tr_upper(kanca).split())
-        # ⚠️ A KURALI — KULLANICI KARARI: kanca başlığı tekrarlıyorsa HİÇ
+        # ⚠️ A KURALI — KULLANICI KARARI: kanca başlığı veya özeti tekrarlıyorsa HİÇ
         # ÇİZİLMEZ. Bilgi eklemeyen bir kanca gürültüdür.
-        if _basliktan_farkli_mi(t1, t2, baslik_ham):
+        if _basliktan_farkli_mi(t1, t2, baslik_ham) and _ozetten_farkli_mi(t1, t2, ozet_ham):
             # Başlıkta ve kancada rakam yoksa, doğrulanmış güçlü vurgu_sayi ile stat_punch üret
             if (
                 v_sayi

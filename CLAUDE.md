@@ -408,6 +408,10 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 - **Faz 2 — IG Reels vs Carousel & Hafif Hareket A/B Testi (`config.yaml`, `src/slaytlar.py`, `src/video.py`, `src/ses.py`, `scripts/son_dakika.py`):**
   * **Carousel kolu (`~%25`, rutin `7–8`, `id % 4 == 0`):** `slaytlar.son_dakika_uret(..., tek_sayfa_zorla=False)` ile gerçek 2–3 slaytlık `CAROUSEL_ALBUM` (`4:5`, `ig` kanalı) ve ~20–22 sn video üretir (`9+` acil haberler her zaman Reels'te kalır).
   * **Hafif hareket kolu (`~%50`, tek slayt + `id % 2 == 1`):** `video._tek_kare_hafif_hareket_uret` FFmpeg `2x` supersampled `zoompan` (`%3.5` yavaş yakınlaşma, `yuv420p tv`, `~3 sn` render, `frame_diff: 0.01 → ~8–11`) ile donmuş JPEG imzasını kırar; `id % 4 == 2` (`~%25`) sabit kontrol kolu olarak kalır (`oto_reels_hareket_ab_aktif: true`, `oto_reels_hareket_orani: 0.035`). YouTube Shorts `+443%` kazandıran `11–13 sn` süresini korur.
+- **22 Ara 2026 Cilası (`src/hook_motoru.py`, `src/generate_text.py`, `config.yaml`):**
+  * `_ozetten_farkli_mi` eklendi ve `_basliktan_farkli_mi` rakamları (`len>2 or isdigit`) kapsayacak şekilde genişletildi: kanca `slayt_ozet` ile `%55+` örtüşür veya aynı sayı + içerik kelimesini tekrarlarsa çizilmez (`BDDK 48 ay`, `CAR-T 850 bin avro`).
+  * `ciz_minimal_vurgu` kicker etiketinin arkasına koyu yarı saydam yuvarlatılmış hap (`rgba(8,12,20,185)`, `ust=48`) çizer; parlak/beyaz zeminde sarı etiket net okunur.
+  * `gemini.puanlama_zaman_asimi: 35` (`basliklari_puanla` + `basliklari_populerlik_puanla`): takılan modelde `90 sn` yerine `35 sn`de yedek modele geçer.
 
 ### ✅ 15 ARALIK 2026 — ERİŞİM & KEŞFET OPTİMİZASYONU (`config.yaml`, `scripts/son_dakika.py`, `src/secim.py`, `src/ses.py`, `src/generate_text.py`)
 

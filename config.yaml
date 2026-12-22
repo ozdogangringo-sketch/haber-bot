@@ -342,6 +342,9 @@ gemini:
   # Tek bir isteğin zaman aşımı (saniye). Uzun makalelerde 10 sn sürebiliyor.
   zaman_asimi: 90
 
+  # Başlık toplu puanlama için kısa zaman aşımı (takılan modelde yedek modele hızlı geçiş).
+  puanlama_zaman_asimi: 35
+
   # Makale gövdesinden modele en fazla kaç karakter gönderilsin.
   # Uzun siyasi/kabine konuşmalarındaki tüm maddeleri kapsaması için 12000.
   azami_makale_uzunlugu: 12000

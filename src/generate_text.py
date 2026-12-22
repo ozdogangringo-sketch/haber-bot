@@ -1359,6 +1359,7 @@ def basliklari_puanla(haberler: list, ayarlar: dict) -> dict[int, tuple[int, int
     prompt = TOPLU_PUAN_PROMPT.format(liste="\n".join(satirlar))
 
     g = ayarlar["gemini"]
+    puanlama_timeout = int(g.get("puanlama_zaman_asimi", min(35, int(g.get("zaman_asimi", 90) or 35))))
     modeller = [m for m in (g["model"], g.get("yedek_model")) if m]
     for anahtar_adi, anahtar in _anahtarlar():
         for model in modeller:
@@ -1374,7 +1375,7 @@ def basliklari_puanla(haberler: list, ayarlar: dict) -> dict[int, tuple[int, int
                             "temperature": 0.2,
                         },
                     },
-                    timeout=g["zaman_asimi"],
+                    timeout=puanlama_timeout,
                 )
             except requests.RequestException as e:
                 log.warning("toplu puanlama ağ hatası: %s", e)
@@ -1465,6 +1466,7 @@ def basliklari_populerlik_puanla(haberler: list, ayarlar: dict) -> dict[int, int
     prompt = TOPLU_POPULERLIK_PROMPT.format(liste="\n".join(satirlar))
 
     g = ayarlar["gemini"]
+    puanlama_timeout = int(g.get("puanlama_zaman_asimi", min(35, int(g.get("zaman_asimi", 90) or 35))))
     modeller = [m for m in (g["model"], g.get("yedek_model")) if m]
     for anahtar_adi, anahtar in _anahtarlar():
         for model in modeller:
@@ -1480,7 +1482,7 @@ def basliklari_populerlik_puanla(haberler: list, ayarlar: dict) -> dict[int, int
                             "temperature": 0.2,
                         },
                     },
-                    timeout=g["zaman_asimi"],
+                    timeout=puanlama_timeout,
                 )
             except requests.RequestException as e:
                 log.warning("popülerlik puanlama ağ hatası: %s", e)
