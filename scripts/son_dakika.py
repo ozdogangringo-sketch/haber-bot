@@ -501,10 +501,10 @@ def _oto_hemen_yayinla(con, ayarlar: dict, taze: dict, sonuclar: list[dict],
 
 def _oto_ig_ab_karari(haber_id: int | None, ayarlar: dict, acil: bool = False) -> tuple[str, bool | None, str]:
     """
-    Instagram Reels vs Carousel (+ hafif hareket) A/B kolu seçimi.
-      - 9+ acil haberler her zaman Reels'te kalır.
-      - Rutin 7-8'lerde id % mod == 0 (~%25): çok sayfalı (2-3 slayt) gerçek Carousel (`ig`, 4:5).
-      - Kalan ~%75: tek sayfa (~11-13 sn) + Reels; tek ID hareketli, çift ID sabit kontrol.
+    Instagram Format & Hareket seçimi (23 Ara 2026 A/B kazananı):
+      - `oto_ig_carousel_ab_aktif: false` iken tüm haberler Reels'te kalır.
+      - `oto_reels_hareket_tum: true` iken tüm tek slaytlı Reels'ler %3.5 zoompan alır.
+      - Eski A/B kolları config üzerinden tekrar açılabilir.
     Döner: `(kanallar_str, tek_sayfa_zorla, kisa_etiket)`.
     """
     g = ayarlar.get("genel") or {}
@@ -515,8 +515,11 @@ def _oto_ig_ab_karari(haber_id: int | None, ayarlar: dict, acil: bool = False) -
         if hid % mod == 0:
             parcalar = [("ig" if p == "reels" else p) for p in varsayilan.split(",") if p.strip()]
             return ",".join(parcalar), False, "AB:Carousel"
-    if hid >= 0 and bool(g.get("oto_reels_hareket_ab_aktif", False)) and hid % 2 == 1:
-        return varsayilan, None, "AB:Hareket"
+    if bool(g.get("oto_reels_hareket_ab_aktif", False)):
+        if bool(g.get("oto_reels_hareket_tum", False)):
+            return varsayilan, None, "Hareket"
+        if hid >= 0 and hid % 2 == 1:
+            return varsayilan, None, "AB:Hareket"
     return varsayilan, None, "AB:Sabit"
 
 
@@ -790,32 +793,46 @@ def _oto_kalite_yeterli_mi(
     ayarlar: dict,
 ) -> tuple[bool, str]:
     """
-    Konudan/kategoriden tamamen bağımsız evrensel oto-yayın kalite kapısı.
-    Hiçbir kategori yasaklanmaz; seçim yalnızca çoklu kaynak teyidi, paylaşım
-    çekimi ve birincil ajans ağırlığı üzerinden yapılır.
+    23 Ara 2026 editoryal reyting kalibrasyonu (kategori yasağı yok):
+      - 9+ her zaman geçer.
+      - 8 puan: yüksek reyting/gündem/yargı/derbi/magazin çekimi (`reyting_cekimi_var_mi`)
+        OR çoklu kaynak (mutabakat>=2) OR paylasim>=5 OR (agirlik>=8 ve kuru bülten değil).
+      - 7 puan (2 boş tur sonrası): `reyting_cekimi_var_mi` OR mutabakat>=2
+        OR (paylasim>=6 ve kuru bülten değil).
+      - Kuru kurum duyurusu / soyut yabancı dolgu tek kaynak ve düşük çekimle oto-yayına geçmez.
     """
     h = dict(haber) if hasattr(haber, "keys") else (haber or {})
     paylasim = int(h.get("paylasim_puani") or 0)
     agirlik = int(h.get("agirlik") or 0)
     g = ayarlar.get("genel") or {}
     bos_tur_esigi = int(g.get("oto_7p_bos_tur_esigi", 2))
+    reyting_var = secim.reyting_cekimi_var_mi(h)
+    kuru_mu = secim.kuru_bulten_mi(h)
 
     if puan >= 9:
         return True, "9+ acil öncelik"
     if puan == 8:
+        if reyting_var:
+            return True, "yüksek reyting/gündem çekimi"
         if mutabakat_sayisi >= 2:
             return True, f"çoklu kaynak teyidi ({mutabakat_sayisi})"
-        if paylasim >= 6:
-            return True, f"yüksek paylaşım çekimi ({paylasim}/10)"
-        if agirlik >= 9 and paylasim >= 5:
-            return True, f"birincil ajans + güçlü ilgi (ağırlık={agirlik}, paylaşım={paylasim})"
-        return False, f"tek kaynak ve düşük paylaşım çekimi (mutabakat={mutabakat_sayisi}, paylaşım={paylasim})"
+        if kuru_mu:
+            return False, "kuru bülten/soyut dolgu (tek kaynak)"
+        if paylasim >= 5:
+            return True, f"güçlü reyting/paylaşım çekimi ({paylasim}/10)"
+        if agirlik >= 8 and paylasim >= 4:
+            return True, f"güvenilir ajans + gündem (ağırlık={agirlik}, paylaşım={paylasim})"
+        return False, f"tek kaynak ve düşük çekim (mutabakat={mutabakat_sayisi}, paylaşım={paylasim})"
     if puan == 7:
         if bos_tur < bos_tur_esigi:
             return False, f"7 puan boş tur eşiği dolmadı ({bos_tur}/{bos_tur_esigi})"
-        if mutabakat_sayisi >= 2 or paylasim >= 7:
-            return True, f"{bos_tur_esigi + 1} tur kuralı + yüksek çekim (mutabakat={mutabakat_sayisi}, paylaşım={paylasim})"
-        return False, f"7 puan çekim yetersiz (mutabakat={mutabakat_sayisi}, paylaşım={paylasim})"
+        if reyting_var:
+            return True, f"{bos_tur_esigi + 1} tur kuralı + yüksek reyting çekimi"
+        if mutabakat_sayisi >= 2 and not kuru_mu:
+            return True, f"{bos_tur_esigi + 1} tur kuralı + çoklu kaynak ({mutabakat_sayisi})"
+        if paylasim >= 6 and not kuru_mu:
+            return True, f"{bos_tur_esigi + 1} tur kuralı + güçlü çekim ({paylasim}/10)"
+        return False, f"7 puan çekim yetersiz (mutabakat={mutabakat_sayisi}, paylaşım={paylasim}, kuru={kuru_mu})"
     return False, "6 ve altı oto-yayınlanmaz"
 
 

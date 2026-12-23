@@ -265,7 +265,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             )
             self.assertTrue(ok_pay, f"{kat} paylasim>=6 ile geçmeli")
 
-        # Zayıf tek kaynak (mutabakat=1, paylasim=4) turkiye de olsa teknoloji de olsa oto çıkamaz ama kara listeye de GİRMEZ
+        # Zayıf tek kaynak kuru bülten (mutabakat=1, paylasim=4, agirlik=10) oto çıkamaz ama kara listeye de GİRMEZ
         h_zayif = _haber_ekle(
             con, hid=401, baslik="Bakanlıktan rutin haftalık bilgilendirme toplantısı",
             puan=8, paylasim=4, agirlik=10, kategori="turkiye",
@@ -287,18 +287,60 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             self.assertIn(401, isaret_teyit)
             self.assertEqual(planli, [401])
 
-        # 7 puan: bos_tur=2 olsa bile tek kaynak düşük paylaşım (5) geçmemeli; paylasim>=7 veya mutabakat>=2 geçmeli
+        # 7 puan: bos_tur=2 olsa bile tek kaynak düşük paylaşım (5) geçmemeli; paylasim>=6 veya reyting sinyali geçmeli
         ok_7_zayif, _ = son_dakika._oto_kalite_yeterli_mi(
-            {"kategori": "ekonomi", "paylasim_puani": 5, "agirlik": 10}, puan=7, mutabakat_sayisi=1, bos_tur=3, ayarlar=AYARLAR
+            {"kategori": "ekonomi", "paylasim_puani": 5, "agirlik": 10, "ig_baslik": "Kurum aylık faaliyet raporunu yayımladı"},
+            puan=7, mutabakat_sayisi=1, bos_tur=3, ayarlar=AYARLAR,
         )
         self.assertFalse(ok_7_zayif)
         ok_7_guclu, _ = son_dakika._oto_kalite_yeterli_mi(
-            {"kategori": "bilim", "paylasim_puani": 7, "agirlik": 8}, puan=7, mutabakat_sayisi=1, bos_tur=2, ayarlar=AYARLAR
+            {"kategori": "bilim", "paylasim_puani": 7, "agirlik": 8, "ig_baslik": "Nuh'un Gemisi kalıntılarında yeni tarih testi"},
+            puan=7, mutabakat_sayisi=1, bos_tur=2, ayarlar=AYARLAR,
         )
         self.assertTrue(ok_7_guclu)
 
-        # gizli_oncelik: güçlü bilim haberi zayıf tek kaynak türkiye haberini geçmeli
+        # Düşük paylasim (3) ama sıcak reyting/yargı/operasyon haberi (AYM/DHKP-C/Sarıgül tipi) GEÇMELİ!
+        ok_8_reyting, _ = son_dakika._oto_kalite_yeterli_mi(
+            {"kategori": "turkiye", "paylasim_puani": 3, "agirlik": 7, "ig_baslik": "Mustafa Sarıgül'ün koruması kara para soruşturmasında gözaltına alındı"},
+            puan=8, mutabakat_sayisi=1, bos_tur=0, ayarlar=AYARLAR,
+        )
+        self.assertTrue(ok_8_reyting)
+
+        # Kuru bülten / soyut yabancı dolgu (pay=8 verilmiş olsa bile) tek kaynakla oto-yayına GEÇMEMELİ!
+        ok_8_kuru, _ = son_dakika._oto_kalite_yeterli_mi(
+            {"kategori": "kultur", "paylasim_puani": 8, "agirlik": 7, "ig_baslik": "TasteAtlas dünyanın en iyi 100 yemeğini açıkladı"},
+            puan=8, mutabakat_sayisi=1, bos_tur=0, ayarlar=AYARLAR,
+        )
+        self.assertFalse(ok_8_kuru)
+
+        ok_7_yargi, _ = son_dakika._oto_kalite_yeterli_mi(
+            {"kategori": "turkiye", "paylasim_puani": 3, "agirlik": 8, "ig_baslik": "AYM'de devir teslim: Yeni başkan görevi devraldı"},
+            puan=7, mutabakat_sayisi=1, bos_tur=2, ayarlar=AYARLAR,
+        )
+        self.assertTrue(ok_7_yargi)
+
+        # gizli_oncelik: sıcak yargı/derbi/operasyon haberi, yüksek pay=8'li kuru duyuruyu geçmeli
         taze_iso = datetime.now(timezone.utc).isoformat()
+        sicak_yargi = {
+            "onem_puani": 8,
+            "paylasim_puani": 4,
+            "kategori": "turkiye",
+            "ig_baslik": "Mustafa Sarıgül'ün koruması kara para soruşturmasında gözaltına alındı",
+            "yayin_tarihi": taze_iso,
+        }
+        kuru_duyuru = {
+            "onem_puani": 8,
+            "paylasim_puani": 8,
+            "kategori": "ekonomi",
+            "ig_baslik": "SGK 27 ilde 229 gayrimenkulü satışa çıkardı: Fiyatlar belli oldu",
+            "yayin_tarihi": taze_iso,
+        }
+        self.assertGreater(
+            secim.gizli_oncelik(sicak_yargi, AYARLAR, mutabakat=1),
+            secim.gizli_oncelik(kuru_duyuru, AYARLAR, mutabakat=1),
+        )
+
+        # gizli_oncelik: güçlü bilim haberi zayıf tek kaynak türkiye haberini geçmeli
         bilim_guclu = {
             "onem_puani": 8,
             "paylasim_puani": 8,
@@ -446,31 +488,47 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         self.assertGreater(len(set(ciktilar)), 1, "Açılış şablonu tüm gönderilerde birebir aynı olmamalı")
 
     def test_faz2_ab_carousel_hareket_ve_zoompan_uretici(self):
-        """Faz 2 A/B: %25 çok sayfalı Carousel (ig), %50 hafif hareketli Reels, %25 sabit kontrol; 9+ Reels kalır."""
+        """23 Ara 2026 kararı: Carousel kapalı, tüm tek slaytlı Reels %3.5 zoompan alır; eski A/B bayrakları çalışmaya devam eder."""
         import subprocess
         import imageio_ffmpeg
         import numpy as np
         from src import video
 
-        # 1) Kanal ve tek_sayfa_zorla yönlendirmesi
-        k_car, ts_car, et_car = son_dakika._oto_ig_ab_karari(400, AYARLAR, acil=False)
+        # 1) Canlı ayar: Carousel KAPALI, tüm tek slayt Reels HAREKET
+        self.assertFalse(AYARLAR["genel"]["oto_ig_carousel_ab_aktif"])
+        self.assertTrue(AYARLAR["genel"]["oto_reels_hareket_tum"])
+        k_live, ts_live, et_live = son_dakika._oto_ig_ab_karari(400, AYARLAR, acil=False)
+        self.assertTrue(k_live.startswith("reels,"))
+        self.assertIsNone(ts_live)
+        self.assertEqual(et_live, "Hareket")
+
+        # Eski A/B ayrımı (bayraklar açıldığında) hâlâ çalışmalı
+        ayar_ab = {
+            **AYARLAR,
+            "genel": {
+                **AYARLAR["genel"],
+                "oto_ig_carousel_ab_aktif": True,
+                "oto_reels_hareket_tum": False,
+            },
+        }
+        k_car, ts_car, et_car = son_dakika._oto_ig_ab_karari(400, ayar_ab, acil=False)
         self.assertTrue(k_car.startswith("ig,"))
         self.assertNotIn("reels", k_car.split(","))
         self.assertFalse(ts_car)
         self.assertEqual(et_car, "AB:Carousel")
 
-        k_har, ts_har, et_har = son_dakika._oto_ig_ab_karari(401, AYARLAR, acil=False)
+        k_har, ts_har, et_har = son_dakika._oto_ig_ab_karari(401, ayar_ab, acil=False)
         self.assertTrue(k_har.startswith("reels,"))
         self.assertIsNone(ts_har)
         self.assertEqual(et_har, "AB:Hareket")
 
-        k_sab, ts_sab, et_sab = son_dakika._oto_ig_ab_karari(402, AYARLAR, acil=False)
+        k_sab, ts_sab, et_sab = son_dakika._oto_ig_ab_karari(402, ayar_ab, acil=False)
         self.assertTrue(k_sab.startswith("reels,"))
         self.assertIsNone(ts_sab)
         self.assertEqual(et_sab, "AB:Sabit")
 
         # 9+ acil haber id % 4 == 0 olsa bile Reels'te kalmalı
-        k_acil, ts_acil, _ = son_dakika._oto_ig_ab_karari(400, AYARLAR, acil=True)
+        k_acil, ts_acil, _ = son_dakika._oto_ig_ab_karari(400, ayar_ab, acil=True)
         self.assertTrue(k_acil.startswith("reels,"))
         self.assertIsNone(ts_acil)
 
@@ -508,7 +566,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         ).mean())
         self.assertGreater(delta, 1.5, f"Hareket yetersiz (donmuş kare şüphesi): {delta:.3f}")
 
-        # 3) ses.anlatimli_video_uret yalnızca tek ID + tek slayt iken zoompan açmalı
+        # 3) ses.anlatimli_video_uret canlı ayarda tek slaytlı tüm ID'lere zoompan açmalı; çok slaytta kapalı
         yakalanan = []
         def _fake_reels(gorseller, **kw):
             yakalanan.append(kw.get("hafif_hareket_orani", 0.0))
@@ -522,7 +580,22 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             ses.anlatimli_video_uret([src_img], [{"id": 401, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
             ses.anlatimli_video_uret([src_img], [{"id": 402, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
             ses.anlatimli_video_uret([src_img, src_img], [{"id": 401, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=AYARLAR, muzik=False)
-        self.assertEqual(yakalanan, [0.035, 0.0, 0.0])
+        self.assertEqual(yakalanan, [0.035, 0.035, 0.0])
+
+        # Eski A/B ayrımı (oto_reels_hareket_tum: False) sadece tek ID'ye açmalı
+        yakalanan_ab = []
+        def _fake_reels_ab(gorseller, **kw):
+            yakalanan_ab.append(kw.get("hafif_hareket_orani", 0.0))
+            p = self.tmp_path / f"fake_ab_{len(yakalanan_ab)}.mp4"
+            p.write_bytes(b"mp4")
+            return p
+
+        with patch("src.video.slaytlardan_reels_uret", side_effect=_fake_reels_ab), \
+             patch.object(ses, "metin_seslendir", return_value=None), \
+             patch.object(ses, "sesli_video_hazirla", side_effect=lambda v, *a, **kw: v):
+            ses.anlatimli_video_uret([src_img], [{"id": 401, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=ayar_ab, muzik=False)
+            ses.anlatimli_video_uret([src_img], [{"id": 402, "ig_baslik": "Test", "slayt_ozet": "Özet"}], ayarlar=ayar_ab, muzik=False)
+        self.assertEqual(yakalanan_ab, [0.035, 0.0])
 
     def test_kanca_ozet_tekrari_kicker_hap_ve_puanlama_timeout(self):
         """Kanca özet tekrarını eler, parlak zeminde kicker hapı çizer ve puanlama 35 sn timeout kullanır."""

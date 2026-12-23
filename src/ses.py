@@ -678,6 +678,7 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
     hareket_orani = 0.0
     g_ayar = (ayarlar or {}).get("genel") or {}
     if n == 1 and bool(g_ayar.get("oto_reels_hareket_ab_aktif", False)):
+        tum_hareket = bool(g_ayar.get("oto_reels_hareket_tum", False))
         ilk_id = (
             haberler[0].get("id")
             if haberler and isinstance(haberler[0], dict)
@@ -687,7 +688,7 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
                 else None
             )
         )
-        if ilk_id is not None and str(ilk_id).isdigit() and int(ilk_id) % 2 == 1:
+        if tum_hareket or (ilk_id is not None and str(ilk_id).isdigit() and int(ilk_id) % 2 == 1):
             hareket_orani = max(0.0, min(0.06, float(g_ayar.get("oto_reels_hareket_orani", 0.035))))
 
     sessiz_gecici = CIKTI / f"gecici_anlatim_{os.getpid()}_{int(time.time() * 1000)}.mp4"

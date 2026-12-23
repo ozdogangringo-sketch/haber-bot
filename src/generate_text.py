@@ -1293,46 +1293,56 @@ Ayrım: birincisinde okuyucunun YAPABİLECEĞİ bir şey var.
     1-3 puan alır (5+ VERME). Örnek: "Abu Dabi GP 2. antrenman lideri" -> 2.
 
 ════════════════════════════════════════════════════════════════
-İKİNCİ PUAN — paylasim (1-10): "BUNU BİRİNE GÖNDERİR MİYİM?"
+İKİNCİ PUAN — paylasim (1-10): "REYTİNG, TIKLANMA, MAGAZİN & KONUŞULMA ÇEKİMİ"
 ════════════════════════════════════════════════════════════════
-⚠️ BU AYRI BİR SORU. Önem "kaç kişiyi ilgilendiriyor" diye sorar;
-paylaşım "okuyan kişi bunu KAYDEDER ya da BİR ARKADAŞINA GÖNDERİR
-mi" diye sorar. İkisi sık sık AYRIŞIR:
+⚠️ BU AYRI BİR SORU. Önem "devlet/dünya ölçeğinde ne kadar büyük" diye sorar;
+paylasim ise "Türkiye'de telefonda hızlıca kaydıran 22-45 yaş arası biri bu
+haberi görünce 0,4 saniyede DURUR MU, sonuna kadar izler mi, yorum yapar ya da
+arkadaşına atar mı?" diye sorar.
 
-  · "Gazze'de can kaybı 73 bine yükseldi"     önem 9 · paylaşım 3
-    (çok önemli ama kimse arkadaşına DM atmaz)
-  · "KYK burs başvuruları 5 gün uzatıldı"     önem 6 · paylaşım 9
-    (öğrenci arkadaşına anında gönderir)
-  · "Bakan enflasyonu değerlendirdi"          önem 4 · paylaşım 1
+9-10 — DURDURULAMAZ GÜNDEM / ŞOK / YÜKSEK REYTİNG:
+  · Tanınmış isim / siyasetçi / fenomen / ünlü / TV yıldızı krizi: gözaltı,
+    tahliye, tutuklama, görevden alma, istifa, ifşa, şok otopsi, skandal
+  · Büyük yargı / operasyon / yolsuzluk / kara para / fon depremi
+  · Türk derbisi, Milli Takım, Arda Güler, Süper Lig/TFF/hakem krizi
+  · Herkesin cebini veya günlük hayatını ANINDA vuran karar / felç:
+    büyük zam, emekli/asgari ücret şoku, D-100/boğaz kapatma, kar tatili,
+    90 km fırtına, kademeli fatura, tasfiye fonu ödemesi
+  · Örnek: "Mustafa Sarıgül'ün koruması kara para soruşturmasında gözaltında" -> 9
+  · Örnek: "İstanbul'da D-100 yan yolu 15 gün süreyle trafiğe kapatılıyor" -> 9
+  · Örnek: "Tasfiye edilen fonlarda 1 milyon ₺'ye kadar ödemeler Cuma başlıyor" -> 10
 
-YÜKSEK PAYLAŞIM (8-10) — okuyanın BİRİNE GÖNDERMEK ya da SONRA
-BAKMAK için kaydedeceği haber:
-  · doğrudan yararlanılabilir imkân: burs, hibe, ücretsiz erişim,
-    indirim, kampanya, destek ödemesi, yeni hak
-  · son tarihi olan başvuru ("başvurular 30 Eylül'de bitiyor")
-  · cebe dokunan somut değişiklik: zam, vergi, kira, fatura, maaş,
-    emekli ikramiyesi, ehliyet/sınav/askerlik düzenlemesi
-  · pratik takvim bilgisi: tatil günleri, sınav tarihi, ödeme günü
-  · gerçekten şaşırtıcı keşif ya da "bunu bilmiyordum" bilgisi
+7-8 — GÜÇLÜ TIKLANMA, SOHBET & MAGAZİN-GÜNDEM DEĞERİ:
+  · "İnanamadım, arkadaşıma atayım" dedirten şaşırtıcı sokak/fiyat/ceza olayı
+    (örnek: "Palamut 40 ₺'ye indi, kasa ve buz yetmedi", "Yayaya yol vermeyene 185.662 ₺ ceza")
+  · Sıcak iç siyaset / AYM / Kabine / İBB / CHP / AK Parti gerilimi
+  · Türkiye'yi doğrudan etkileyen sıcak Orta Doğu / savunma gerilimi (İran, İsrail, S-400, F-35)
+  · Büyük kitleye hitap eden net kazanım/iade (HGS iadesi, bedelli askerlik tarihi)
+  · Gizemli veya sohbet açan olağanüstü keşif/tarih (Nuh'un Gemisi, en yakın kara delik)
 
-ORTA (4-7) — ilgilenen kişi paylaşır ama herkes değil: spor sonucu,
-ürün tanıtımı, kültür-sanat gelişmesi, dikkat çekici bilim haberi.
+4-6 — DAR KESİM / KURU BÜLTEN / YABANCI RUTİN:
+  · Sadece küçük bir grubu ilgilendiren kuru kurum/ihale/mevzuat duyurusu
+    (SGK gayrimenkul satışı, TÜBİTAK bursu, kontenjan/engel eşiği, yönetmelik,
+    belediye rutin toplantısı, araç muayene/yeniden değerleme tablosu)
+  · Yabancı ürün/yazılım/oyun kampanyası (Epic Games, Firefox VPN, yeni minivan)
+  · Rutin yabancı spor (F1 patron istifası, yabancı boks maçı, NBA haftalık ödül)
 
-DÜŞÜK (1-3) — okunur ama gönderilmez: savaş/çatışma bildirimi, rutin
-diplomasi, borsa hareketi, açıklama haberi, günlük asayiş.
+1-3 — KAYDIRILIP GEÇİLECEK DOLGU:
+  · Soyut akademik/kurumsal rapor ve uzak bilim (WEF meslekler, Poincaré varsayımı,
+    Çin reaktör rekoru), yemek/turizm listesi (TasteAtlas), rutin protokol/demeç.
 
 ⚠️ REKLAMA 1 VER — EN ÖNEMLİ KURAL. Bir kaynağın KENDİ ürününü,
 aboneliğini ya da kampanyasını tanıttığı içerik haber DEĞİLDİR ve
-paylaşım puanı 1 olmalıdır. Bunlar yanıltıcıdır çünkü yukarıdaki
-"yüksek paylaşım" kelimelerinin HEPSİNİ taşırlar:
+paylaşım puanı 1 olmalıdır:
   · "InvestingPro'da %55 indirim için son saatler"           -> 1
   · "X Programı Başvuruları Devam Ediyor [Sponsorlu İçerik]" -> 1
   · "Şans oyunu çekiliş sonuçları açıklandı"                 -> 1
-Ayrım: imkân KAMUYA mı açık (burs, hibe, ücretsiz hizmet) yoksa
-kaynağın kendi TİCARİ teklifi mi?
 
-⚠️ ABARTMA. Çoğu haberin paylaşım puanı 2-5'tir. 8+ vermek için
-okuyucunun YAPABİLECEĞİ ya da KULLANABİLECEĞİ somut bir şey olmalı.
+⚠️ KRİTİK KALİBRASYON:
+  · "Kuru kurum duyurusu = 8-9" HATASINI YAPMA. İnsanlar PDF ve yönetmelik değil;
+    İNSAN, ÇATIŞMA, PARA ŞOKU, SKANDAL, DERBİ, ÜNLÜ ve ŞAŞIRTICI HİKÂYE izler.
+  · Adli/siyasi soruşturma ve yüksek profilli isim haberlerini "kimse DM atmaz"
+    diye 2-3'e DÜŞÜRME — bunlar sayfanın en çok tıklanan ve konuşulan haberleridir.
 
 HABERLER
 {liste}

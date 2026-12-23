@@ -232,25 +232,70 @@ _ETKILESIM_BONUS_DESEN = re.compile(
     re.IGNORECASE,
 )
 
+_REYTING_GUCLU_DESEN = re.compile(
+    r"(gözaltı|gözaltına|tutuklan|tahliye|soruşturma|iddianame|mahkeme|"
+    r"dava\b|kayyum|görevden al|istifa|ifade verdi|operasyon|skandal|"
+    r"otopsi|baskın|itiraf|kara para|yolsuzluk|usulsüzlük|cezaev|"
+    r"bayıld|şok\b|ifşa|hapis|yargıtay|aym\b|anayasa mahkemesi|"
+    r"galatasaray|fenerbahçe|beşiktaş|trabzonspor|derbi|milli takım|"
+    r"arda güler|alperen|osimhen|icardi|tff\b|hakem|süper lig|"
+    r"şampiyonlar ligi|eczacıbaşı|vakıfbank|filenin sultanları|"
+    r"erdoğan|imamoğlu|mansur yavaş|bahçeli|kabine|beştepe|diploma|kurultay|"
+    r"masterchef|survivor|ünlü|oyuncu|şarkıcı|fenomen|"
+    r"tasfiye|fon\b|emekli|asgari ücret|akaryakıt|bedelli|kademeli|"
+    r"kar tatili|sarı kod|turuncu kod|fırtına|kapatıl|yasaklan|iade|"
+    r"ceza kesil|palamut|hgs\b|yaya)",
+    re.IGNORECASE,
+)
+
+_KURU_BULTEN_DESEN = re.compile(
+    r"(gayrimenkul.{0,20}satış|satışa çıkardı|ihale.{0,15}sonuç|"
+    r"yönetmelik.{0,20}güncellen|kontenjan.{0,20}eşiği|engel eşiği|"
+    r"tübitak.{0,20}burs|binalarda.{0,25}kontrol|tasteatlas|epic games|"
+    r"dünya ekonomik forumu|poincar[ée]|füzyon reaktör|firefox.{0,15}vpn|"
+    r"gök taşı|meteor yağmur|haftanın oyuncusu|yeni minivan|"
+    r"satışa sunuldu|pole pozisyon|sıralama turu|antrenman turu|"
+    r"anthony joshua|tyson fury|fred vasseur|olağan toplantı|haftalık bilgilendirme|"
+    r"müze sergi|kültür festivali)",
+    re.IGNORECASE,
+)
+
 _KATEGORI_BONUS = {
-    "turkiye": 0.12,
-    "ekonomi": 0.11,
-    "dunya": 0.10,
-    "spor": 0.09,
-    "teknoloji": 0.09,
-    "bilim": 0.08,
-    "yasam": 0.06,
-    "kultur": 0.04,
+    "turkiye": 0.16,
+    "spor": 0.13,
+    "ekonomi": 0.12,
+    "dunya": 0.08,
+    "teknoloji": 0.08,
+    "yasam": 0.07,
+    "bilim": 0.06,
+    "kultur": 0.03,
 }
+
+
+def reyting_cekimi_var_mi(haber) -> bool:
+    """Türk izleyicisini 0,4 saniyede durduran sıcak gündem/yargı/derbi/ünlü/cüzdan-şoku sinyali."""
+    h = dict(haber) if hasattr(haber, "keys") else (haber or {})
+    metin = f"{h.get('ig_baslik') or ''} {h.get('baslik_orj') or ''}"
+    return bool(_REYTING_GUCLU_DESEN.search(metin)) and not kuru_bulten_mi(h)
+
+
+def kuru_bulten_mi(haber) -> bool:
+    """Dar kesimli kuru kurum duyurusu veya soyut yabancı dolgu haberi tespiti."""
+    h = dict(haber) if hasattr(haber, "keys") else (haber or {})
+    metin = f"{h.get('ig_baslik') or ''} {h.get('baslik_orj') or ''}"
+    return bool(_KURU_BULTEN_DESEN.search(metin))
 
 
 def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> float:
     """
     Aynı tam sayı önem puanı bandındaki (örn. iki ayrı '8') haberleri ince
-    hassasiyetle (binde bir küsürat) ayıran gizli öncelik skoru.
+    hassasiyetle ayıran editoryal reyting / tıklanma skoru.
 
-    Konudan/kategoriden bağımsız olarak çoklu kaynak mutabakatı, paylaşım
-    potansiyeli, somut veri/rakam ve tazelik esas alınır.
+    Doğukan'ın 525 elle seçiminden çıkarılan parmak izi:
+      - İnsan, çatışma, yargı/gözaltı/operasyon, Türk derbisi, ünlü/magazin
+        ve anında hayat/cüzdan şoku yaratan haberler öne çıkar.
+      - Kuru kurum/PDF/ihale duyuruları ve soyut yabancı bilim/AI/spor dolgusu
+        (9+ büyük olay değilse) geri plana alınır.
     """
     h = dict(haber) if hasattr(haber, "keys") else (haber or {})
     onem = float(h.get("onem_puani") or 0)
@@ -258,16 +303,27 @@ def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> flo
     baslik = h.get("ig_baslik") or h.get("baslik_orj") or ""
     kategori = (h.get("kategori") or "").lower()
 
+    reyting_var = reyting_cekimi_var_mi(h)
+    kuru_mu = kuru_bulten_mi(h)
+
     puan = onem
-    puan += max(0.0, paylasim - 4.0) * 0.35
-    if onem < 9 and 0 < paylasim <= 3:
-        puan -= 0.25
-    puan += min(4, max(0, (mutabakat or 1) - 1)) * 0.32
+    # Eski DB kayıtlarında paylasim=3-5 sıcak gündem haberleri olduğu için
+    # reyting sinyali olan haberlere düşük paylasim cezası KESİNLİKLE kesilmez.
+    puan += max(0.0, paylasim - 4.0) * 0.18
+    if onem < 9 and 0 < paylasim <= 3 and not reyting_var:
+        puan -= 0.18
+    if reyting_var:
+        puan += 0.48
+    if onem < 9 and kuru_mu:
+        puan -= 0.45
+    if onem < 9 and ":" in baslik and not reyting_var:
+        puan -= 0.10
+    puan += min(4, max(0, (mutabakat or 1) - 1)) * 0.28
     puan += _KATEGORI_BONUS.get(kategori, 0.05)
     if re.search(r"\d", baslik):
-        puan += 0.18
+        puan += 0.15
     if _ETKILESIM_BONUS_DESEN.search(baslik):
-        puan += 0.24
+        puan += 0.18
     ic = _icerik_puani(baslik)
     puan += max(-0.45, min(0.45, ic * 0.025))
     puan -= min(0.40, _yas_saat(h) * 0.035)

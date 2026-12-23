@@ -395,6 +395,17 @@ Bunların hepsi kullanıcıyla konuşuldu ve karara bağlandı.
 
 ## 4. ŞU ANKİ DURUM
 
+### ✅ 23 ARALIK 2026 — A/B KARARI & REYTİNG/MAGAZİN SEÇİM MOTORU (`config.yaml`, `src/generate_text.py`, `src/secim.py`, `src/ses.py`, `scripts/son_dakika.py`)
+
+- **21–23 Ara A/B Canlı Sonucu & Geçmiş Yolculuğu (`525` elle vs `118` oto):**
+  * `AB:Carousel` (`n=3`): `142 / 98 / 45` (`med = 98`, `0/3 ≥ 1k`) → **kapatıldı** (`oto_ig_carousel_ab_aktif: false`).
+  * `AB:Hareket` (`%3.5 zoompan`, olgun `n=4`): `1.194 / 1.121 / 278 / 161` (`med = 699`, `2/4 = %50 ≥ 1k`) → **tüm tek slaytlı Reels'e açıldı** (`oto_reels_hareket_tum: true`). `:51` imzası tamamen kırıldı (`0/8`).
+  * `paylasim_puani` ters korelasyonu yakalandı: Ekim–Kasım elle dönemi `HIT1k+` haberlerinin `%25,6`'sı (`20/78`) yargı/soruşturma/gözaltı/operasyon ve çoğunluğu `pay=3–5` (Sarıgül `4.645 / pay=4`, Kabine fon `4.914 / pay=3`, AYM `1.194 / pay=3`, DHKP/C `1.121 / pay=4`). Eski `paylasim >= 6` kapısı bunları eleyip kuru duyurulara (`SGK 152`, `TasteAtlas 160`, `TÜBİTAK 142`, `engel eşiği 45`) yol veriyordu.
+- **Uygulanan Kalibrasyon:**
+  * `generate_text.TOPLU_PUAN_PROMPT`: `paylasim` alanı **"REYTİNG, TIKLANMA, MAGAZİN & KONUŞULMA ÇEKİMİ (1–10)"** olarak yeniden kalibre edildi (insan, çatışma, yargı/operasyon, derbi/milli takım, ünlü/magazin, cüzdan şoku yüksek; kuru kurum duyurusu ve soyut yabancı bilim/AI/spor düşük).
+  * `src/secim.py`: `reyting_cekimi_var_mi` + `kuru_bulten_mi` eklendi; `gizli_oncelik` sıcak gündem/yargı/derbi/ünlü haberlerine **`+0.48`** bonus veriyor ve düşük `paylasim` cezası kesmiyor, kuru bültenlere (`onem < 9`) **`-0.45`** ve kuru `:` başlığa **`-0.10`** veriyor (`paylasim_siralama_agirligi: 0.5 → 0.35`).
+  * `scripts/son_dakika.py`: `_oto_kalite_yeterli_mi` içinde `8p` için kör `paylasim >= 6` engeli kaldırıldı; `reyting_cekimi_var_mi` olan `7–8p` haberler `pay=3–4` olsa bile geçiyor, kuru bülten/soyut dolgu tek kaynakla geçemiyor.
+
 ### ✅ 21 ARALIK 2026 — OTOMASYON İZİ KIRMA, SIKLIK & BUG FIXLER (`config.yaml`, `scripts/son_dakika.py`, `src/otomatik_onay.py`, `src/hook_motoru.py`, `src/caption.py`)
 
 - **Canlı Ölçüm (`15–19 Ara`, `0d818927` sonrası):**

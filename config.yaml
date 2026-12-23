@@ -232,7 +232,7 @@ genel:
   # 0.5 seçildi çünkü bu bir HABER hesabı — etki en fazla +2.5 ve
   # büyük haber hâlâ üstte kalıyor (ölçüldü: Gazze 8.0 > TÜBİTAK 7.5).
   # 0 yapılırsa sıralama eski davranışa döner.
-  paylasim_siralama_agirligi: 0.5
+  paylasim_siralama_agirligi: 0.35
 
   # --- GECE (TR 23:00-07:00) ---
   # Gece farklı davranıyor çünkü onaylayacak kimse uyanık değil.
@@ -281,13 +281,13 @@ genel:
   oto_havuz_yedek_aktif: true
   oto_havuz_yedek_saat: 4
 
-  # Instagram Reels vs Carousel + Hafif Hareket A/B Testi (21 Ara 2026):
-  #   - rutin 7-8'lerde id % oto_ig_carousel_mod == 0 (~%25): çok sayfalı (2-3 slayt) gerçek Carousel (`ig`, 4:5)
-  #   - kalan ~%75 (+ tüm 9+ aciller): tek sayfa (~11-13 sn, YouTube Shorts +443% korundu) + Reels;
-  #     tek ID'lerde (id % 2 == 1) hafif %3.5 yavaş yakınlaşma, çift ID'lerde (id % 4 == 2) sabit kontrol
-  oto_ig_carousel_ab_aktif: true
+  # Instagram Format & Hareket Kararı (23 Ara 2026 A/B sonucu):
+  #   - AB:Carousel (0/3 >=1k, med=98) kapatıldı.
+  #   - AB:Hareket (%3.5 zoompan, olgun 2/4 >=1k, med=699) tüm tek slaytlı Reels'e açıldı.
+  oto_ig_carousel_ab_aktif: false
   oto_ig_carousel_mod: 4
   oto_reels_hareket_ab_aktif: true
+  oto_reels_hareket_tum: true
   oto_reels_hareket_orani: 0.035
 
   # 4 Büyükler maç önü İlk 11 kadro Carousel'i ve maç sonu sesli Reels + özet bülteni otomatik yayınlansın mı?

@@ -542,7 +542,7 @@ class TestOtoYayin724(unittest.TestCase):
         self.assertEqual(len(planli), 1)
         self.assertEqual(planli[0][0], 505)
         self.assertTrue(18 <= planli[0][1] <= 46)
-        self.assertEqual(planli[0][2], "3 tur kuralı · 7 puan · AB:Hareket")
+        self.assertEqual(planli[0][2], "3 tur kuralı · 7 puan · Hareket")
         self.assertIn(505, isaret)
         elendi = son_dakika._oto_elendi_oku(con)
         for hid in (501, 502, 503, 504):
