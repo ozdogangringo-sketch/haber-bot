@@ -1754,6 +1754,11 @@ def gece_otomatik_yayinla(con, ayarlar, aday, taze, urller,
             (post_id, urller[0], json.dumps(urller[1:]),
              story_url, fb_id, th_gonderi_id, story_id, aday["id"]),
         )
+        try:
+            from src import gorsel_kalite as _gk
+            _gk.son_kapak_hash_onayla(con, aday["id"], kapak_yol)
+        except Exception:
+            pass
         con.commit()
         sayaci_artir(con)
 

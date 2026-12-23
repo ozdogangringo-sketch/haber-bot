@@ -945,6 +945,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
     g = ayarlar["gorsel"]
     genislik, yukseklik = g["genislik"], g["yukseklik"]
     odak_x = _odak_x_al(haber)
+    zemin = make_image.serit_rengi(_alan(haber, "kategori") or "turkiye", g)
 
     # --- AI: kullanıcı açıkça istediyse zinciri atla ---
     if zorla_ai:
@@ -973,8 +974,10 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                 if sonuc:
                     foto, kayit = sonuc
                     _SON_STOK_ID.append(kayit.get("id"))
+                    if con is not None:
+                        gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                         "pexels",
                         fetch_stock.atif_metni(kayit),
                     )
@@ -1015,7 +1018,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                             log.info("arka plan: gerçek mod — kardeş haber görseli (%s, %dx%d - %s, odak=%s)",
                                      kaynak_ad, foto.width, foto.height, secilen_link, odak_x)
                             return (
-                                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                                 "haber",
                                 f"Foto: {kaynak_ad}",
                             )
@@ -1046,7 +1049,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     _odak_db_kaydet(con, haber)
                     log.info("arka plan: gerçek mod — web editoryal (%s, odak=%s)", atif, odak_x)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                         "web_haber",
                         atif,
                     )
@@ -1070,7 +1073,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                 foto = Image.open(ozel_dosya).convert("RGB")
                 log.info("arka plan: yerel özel basın görseli kullanıldı (#%s)", _alan(haber, "id"))
                 return (
-                    make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                    make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                     "haber",
                     f"Foto: {make_image.kaynak_gosterim_adi(haber['kaynak'], ayarlar)}",
                 )
@@ -1079,6 +1082,26 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
 
         foto, foto_kaynak = _en_iyi_haber_gorseli(haber, g, con, ayarlar=ayarlar)
         if foto is not None:
+            # 7 günlük algısal tekrar koruması: son günlerde aynı kare basıldıysa
+            # önce alternatif haber karesi dene; bulunamazsa mevcut kareyi koru.
+            if con is not None and gorsel_modu == "hepsi":
+                tekrar, tekrar_sebep = gorsel_kalite.gorsel_tekrar_mi(
+                    foto, _alan(haber, "id"), con
+                )
+                if tekrar:
+                    log.info("og:image tekrar görsel tespit edildi (%s), alternatif aranıyor (#%s)",
+                             tekrar_sebep, _alan(haber, "id"))
+                    alt_foto, alt_kaynak = _haber_gorseli_alternatifi(
+                        haber, g, con, 1, ayarlar=ayarlar
+                    )
+                    if alt_foto is not None:
+                        alt_tekrar, _ = gorsel_kalite.gorsel_tekrar_mi(
+                            alt_foto, _alan(haber, "id"), con
+                        )
+                        if not alt_tekrar:
+                            foto, foto_kaynak = alt_foto, alt_kaynak
+                            log.info("tekrar görsel alternatifle değiştirildi: %s (#%s)",
+                                     alt_kaynak, _alan(haber, "id"))
             # _en_iyi_haber_gorseli odak_x_yuzde'yi otomatik olarak doldurduysa kullan;
             # yoksa ve kullanıcı elle ayarlamadıysa yatay karede odak tespit et.
             odak_mevcut = _alan(haber, "odak_x_yuzde")
@@ -1098,8 +1121,10 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                 except Exception as e_oto:
                     log.debug("og:image otomatik odak tespiti atlandi: %s", e_oto)
             odak_x = _odak_x_al(haber)
+            if con is not None:
+                gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
             return (
-                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                 "haber",
                 f"Foto: {foto_kaynak}",
             )
@@ -1108,8 +1133,9 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
         if foto is not None:
             odak_x = _odak_x_al(haber)
             _odak_db_kaydet(con, haber)
+            gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
             return (
-                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                 "haber",
                 f"Foto: {foto_kaynak}",
             )
@@ -1178,8 +1204,10 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                 foto, kayit = sonuc
                 uygun, sebep = _vision_onayi(foto, haber, ayarlar)
                 if uygun:
+                    if con is not None:
+                        gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                         "commons",
                         fetch_photo.atif_metni(kayit),
                     )
@@ -1208,8 +1236,10 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                 if sonuc:
                     foto, kayit = sonuc
                     _SON_STOK_ID.append(kayit.get("id"))
+                    if con is not None:
+                        gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                         "pexels",
                         fetch_stock.atif_metni(kayit),
                     )
@@ -1247,7 +1277,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     log.info("arka plan: internet aramasi (son çare) — %s", atif)
                     return (
                         make_image.fotograftan_arkaplan(
-                            foto, genislik, yukseklik, odak_x_yuzde=odak_x),
+                            foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
                         "web_haber",
                         atif,
                     )
@@ -1593,6 +1623,7 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
             veri_karti=veri_karti,
             arsiv_ibaresi=(katman in ARSIV_KATMANLARI),
             haber=dict(haber),
+            kaydir_oku=(not tek_sayfa),
         )
     yol_kapak = make_image.CIKTI_KLASORU / f"story-{haber['id']}.jpg"
     gorsel_kapak.save(yol_kapak, "JPEG", quality=_kalite(g, katman), subsampling=0, optimize=True)

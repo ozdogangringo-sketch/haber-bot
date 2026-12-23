@@ -205,3 +205,209 @@ def yapay_buyutme_suphesi(img: Image.Image) -> bool:
     except Exception as e:
         log.debug("Yapay büyütme denetimi başarısız: %s", e)
         return False
+
+
+# ----------------------------------------------------------------------
+# 7 Günlük Algısal Hash (dHash) Görsel Tekrar Koruması
+# ----------------------------------------------------------------------
+DHASH_BENZERLIK_ESIGI = 8
+DHASH_AYAR_ANAHTARI = "son_kapak_dhash"
+DHASH_BEKLEYEN_ANAHTARI = "dhash_bekleyen"
+
+
+def son_kapak_aday_hash_kaydet(con, haber_id, img: Image.Image, azami: int = 30) -> None:
+    """Ham fotoğrafın (logo/yazı/perde öncesi) dHash'ini bekleyen sözlüğe kaydeder."""
+    import json
+
+    if con is None or img is None or haber_id is None:
+        return
+    try:
+        satir = con.execute(
+            "SELECT deger FROM ayarlar WHERE anahtar = ?",
+            (DHASH_BEKLEYEN_ANAHTARI,),
+        ).fetchone()
+        mevcut = json.loads(satir[0]) if (satir and satir[0]) else {}
+        if not isinstance(mevcut, dict):
+            mevcut = {}
+        mevcut.pop(str(haber_id), None)
+        mevcut[str(haber_id)] = dhash_hesapla(img)
+        while len(mevcut) > azami:
+            mevcut.pop(next(iter(mevcut)))
+        con.execute(
+            "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+            "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+            (DHASH_BEKLEYEN_ANAHTARI, json.dumps(mevcut, ensure_ascii=False)),
+        )
+    except Exception as e:
+        log.debug("bekleyen ham dHash kaydedilemedi: %s", e)
+
+
+def son_kapak_hash_onayla(con, haber_id, yol=None) -> None:
+    """
+    Haber yayınlandığında bekleyen ham fotoğraf dHash'ini 7 günlük listeye taşır.
+    Böylece ham-vs-ham karşılaştırma (logo/flag/kanca gürültüsü olmadan) yapılır.
+    """
+    import json
+
+    if con is None or haber_id is None:
+        return
+    try:
+        satir = con.execute(
+            "SELECT deger FROM ayarlar WHERE anahtar = ?",
+            (DHASH_BEKLEYEN_ANAHTARI,),
+        ).fetchone()
+        mevcut = json.loads(satir[0]) if (satir and satir[0]) else {}
+        if isinstance(mevcut, dict) and str(haber_id) in mevcut:
+            h = mevcut.pop(str(haber_id))
+            con.execute(
+                "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+                "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+                (DHASH_BEKLEYEN_ANAHTARI, json.dumps(mevcut, ensure_ascii=False)),
+            )
+            son_kapak_hash_kaydet(con, haber_id, h)
+            return
+    except Exception as e:
+        log.debug("bekleyen dHash onaylanamadı: %s", e)
+    if yol:
+        son_kapak_hash_dosyadan_kaydet(con, haber_id, yol)
+
+
+def dhash_hesapla(img: Image.Image, boyut: int = 8) -> str:
+    """
+    Pillow tabanlı 64-bit fark hash'i (dHash) üretir; 16 haneli hex döner.
+    Yeniden boyutlandırılmış, kırpılmış veya tekrar sıkıştırılmış aynı
+    fotoğrafı (ör. iki farklı ekonomi haberinde aynı 200 TL eli karesi)
+    yakalamak için kullanılır.
+    """
+    gri = img.convert("L").resize((boyut + 1, boyut), Image.LANCZOS)
+    px = list(gri.get_flattened_data()) if hasattr(gri, "get_flattened_data") else list(gri.getdata())
+    bits = 0
+    for y in range(boyut):
+        satir = y * (boyut + 1)
+        for x in range(boyut):
+            bits = (bits << 1) | (1 if px[satir + x] > px[satir + x + 1] else 0)
+    return f"{bits:0{(boyut * boyut) // 4}x}"
+
+
+def dhash_mesafe(h1: str, h2: str) -> int:
+    """İki hex dHash arasındaki Hamming bit mesafesini döndürür."""
+    if not h1 or not h2:
+        return 999
+    try:
+        return (int(h1, 16) ^ int(h2, 16)).bit_count()
+    except (ValueError, TypeError):
+        return 999
+
+
+def son_kapak_hashleri_al(con, gun: int = 7, azami: int = 40) -> list[dict]:
+    """Son `gun` günde yayınlanan kapak görsellerinin dHash listesini okur."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    if con is None:
+        return []
+    try:
+        satir = con.execute(
+            "SELECT deger FROM ayarlar WHERE anahtar = ?",
+            (DHASH_AYAR_ANAHTARI,),
+        ).fetchone()
+        if not satir or not satir[0]:
+            return []
+        kayitlar = json.loads(satir[0])
+        if not isinstance(kayitlar, list):
+            return []
+        esik_zaman = datetime.now(timezone.utc) - timedelta(days=gun)
+        taze = []
+        for k in kayitlar:
+            if not isinstance(k, dict) or not k.get("h"):
+                continue
+            ts_str = k.get("t") or ""
+            try:
+                ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                if ts < esik_zaman:
+                    continue
+            except Exception:
+                pass
+            taze.append(k)
+        return taze[-azami:]
+    except Exception as e:
+        log.debug("son kapak dHash listesi okunamadı: %s", e)
+        return []
+
+
+def son_kapak_hash_kaydet(
+    con, haber_id: int, h: str, gun: int = 7, azami: int = 40
+) -> None:
+    """Yayınlanan kapağın dHash'ini ayarlar tablosundaki yuvarlanan listeye ekler."""
+    import json
+    from datetime import datetime, timezone
+
+    if con is None or not h:
+        return
+    try:
+        mevcut = [k for k in son_kapak_hashleri_al(con, gun=gun, azami=azami)
+                  if str(k.get("id")) != str(haber_id)]
+        mevcut.append({
+            "id": int(haber_id) if str(haber_id).isdigit() else str(haber_id),
+            "h": str(h),
+            "t": datetime.now(timezone.utc).isoformat(),
+        })
+        veri = json.dumps(mevcut[-azami:], ensure_ascii=False)
+        con.execute(
+            "INSERT INTO ayarlar (anahtar, deger) VALUES (?, ?) "
+            "ON CONFLICT(anahtar) DO UPDATE SET deger = excluded.deger",
+            (DHASH_AYAR_ANAHTARI, veri),
+        )
+    except Exception as e:
+        log.debug("son kapak dHash kaydedilemedi: %s", e)
+
+
+def son_kapak_hash_dosyadan_kaydet(con, haber_id: int, yol) -> None:
+    """Üst şerit/yazı öncesi ham görselin değil kapak dosyasının üst yarısının dHash'ini kaydeder."""
+    from pathlib import Path
+
+    if con is None or not yol:
+        return
+    p = Path(yol)
+    if not p.exists():
+        return
+    try:
+        with Image.open(p) as im:
+            im_rgb = im.convert("RGB")
+            # Üst-orta fotoğraf bölgesini al (alt metin şeridi dHash'i tekdüzeleştirmesin)
+            w, h = im_rgb.size
+            foto_bolge = im_rgb.crop((0, int(h * 0.24), w, int(h * 0.56))) if h >= 1200 else im_rgb
+            son_kapak_hash_kaydet(con, haber_id, dhash_hesapla(foto_bolge))
+    except Exception as e:
+        log.debug("kapak dosyasından dHash kaydedilemedi (%s): %s", p, e)
+
+
+def gorsel_tekrar_mi(
+    img: Image.Image,
+    haber_id,
+    con,
+    esik: int = DHASH_BENZERLIK_ESIGI,
+    gun: int = 7,
+) -> tuple[bool, str]:
+    """
+    Aday ham fotoğrafın son `gun` günde yayınlanan kapak görsellerinden biriyle
+    görsel olarak neredeyse aynı olup olmadığını kontrol eder.
+    """
+    if con is None or img is None:
+        return False, ""
+    kayitlar = son_kapak_hashleri_al(con, gun=gun)
+    if not kayitlar:
+        return False, ""
+    try:
+        aday_hash = dhash_hesapla(img)
+        for k in reversed(kayitlar):
+            if haber_id is not None and str(k.get("id")) == str(haber_id):
+                continue
+            mesafe = dhash_mesafe(aday_hash, k.get("h", ""))
+            if mesafe <= esik:
+                return True, f"#{k.get('id')} ile görsel benzerlik (dHash mesafe {mesafe}/{esik})"
+    except Exception as e:
+        log.debug("dHash tekrar kontrolü hatası: %s", e)
+    return False, ""

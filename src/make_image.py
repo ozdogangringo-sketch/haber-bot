@@ -458,6 +458,7 @@ def _formatli_satir_ciz(
     punto: int,
     spot: bool = False,
     varsayilan_renk: tuple[int, int, int] | None = None,
+    vurgu_rengi: tuple[int, int, int] | None = None,
 ) -> None:
     """
     Satırdaki metni çizer; vurgu ve tırnak işaretlerini tipografik olarak işler:
@@ -472,7 +473,7 @@ def _formatli_satir_ciz(
     f_vurgu = _font(punto, [20.0, vurgu_wght])
 
     c_norm = varsayilan_renk or ((255, 255, 255) if spot else (206, 214, 230))
-    c_vurgu = (226, 170, 88) if spot else (255, 255, 255)
+    c_vurgu = (vurgu_rengi or (226, 170, 88)) if spot else (255, 255, 255)
     c_alinti = (245, 248, 255)
 
     desen = re.compile(r'(\*\*[^*]+\*\*|\"[^\"]+\"|“[^”]+”)')
@@ -590,16 +591,13 @@ def _perde_taban_alfa(arkaplan: Image.Image, kutu: tuple) -> int:
 # 1150 seçildi. Gerekçe: başlık fotoğrafın üstüne oturuyor (ayrıklık
 # bitiyor) ama fotoğrafın ANLATTIĞI ŞEY bozulmuyor. 1450 ve 1920'de zoom
 # arttıkça kadraj dağılıyor — Fed örneğinde madalyon iki yandan kesiliyordu.
-FOTO_HEDEF_ALT = 1150
+# 16:9 fotoğraflar daha aşağı inip kadife smoothstep perdeyle doğrudan
+# kategori zemin rengine eridiği için sert yatay kesim tamamen kaybolur.
+FOTO_HEDEF_ALT = 1340
 
-# ⚠️ BÜYÜTME TAVANI. Yatay fotoğrafı dikey tuvale yaymak onu BÜYÜTMEK
-# demek ve büyütme bulanıklaştırır. Zoom oranı basitçe
-# `hedef_yukseklik / kaynak_yukseklik`. 1200x709'luk tipik bir OG
-# fotoğrafı 1150'ye çıkarken 1.62x büyüyor ve temiz kalıyor; küçük bir
-# kaynakta aynı hedef yumuşama yaratır. O yüzden hedef sabit değil:
-# fotoğraf yeterince büyük değilse daha AZ iniyor. Bulanık basmaktansa
-# biraz daha kısa dursun.
-FOTO_AZAMI_BUYUTME = 1.9
+# Büyütme tavanı — alt bölge zaten yumuşak perdeyle eridiğinden 1200x675 OG
+# görselleri rahatça 1340px'e kadar uzanabiliyor.
+FOTO_AZAMI_BUYUTME = 2.05
 
 # Fotoğrafın en az ineceği yer — eski davranışın tabanı.
 FOTO_ASGARI_ALT = 720
@@ -698,7 +696,11 @@ def _yansima_ekle(canvas: Image.Image, foto: Image.Image,
 
 
 def fotograftan_arkaplan(
-    foto: Image.Image, genislik: int, yukseklik: int, odak_x_yuzde: int = 50
+    foto: Image.Image,
+    genislik: int,
+    yukseklik: int,
+    odak_x_yuzde: int = 50,
+    zemin_rengi: tuple[int, int, int] = (4, 24, 28),
 ) -> Image.Image:
     """
     Ham haber veya basın fotoğrafını 1080x1920 dikey Story tuvaline akıllıca yerleştirir.
@@ -707,7 +709,7 @@ def fotograftan_arkaplan(
     - Dikey portreleri (ratio <= 0.8) üstten hizalı ve doğal derinlikle yerleştirir.
     - Yatay/16:9 basın fotoğraflarını (ratio > 0.8) aşırı dijital zoom ile kesip bulanıklaştırmak
       yerine, geniş kadrajıyla üst alana yerleştirir, arka plana yumuşak ambiyans ışıltısı verir
-      ve alt metin alanına kesintisiz editoryal degrade ile eritir.
+      ve alt metin alanına `zemin_rengi` ile kesintisiz kadife smoothstep degradeyle eritir.
     - odak_x_yuzde: Yatay kırpmada odak merkezini yüzde (0=sol, 50=orta, 100=sağ) olarak kaydırır.
     """
     # ⚠️ PIL `.copy()` özel Python attribute'larını (_arkaplan_islendi) SİLİYOR,
@@ -723,10 +725,12 @@ def fotograftan_arkaplan(
     f_genislik, f_yukseklik = foto.size
     foto_oran = f_genislik / f_yukseklik
 
-    canvas = Image.new("RGB", (genislik, yukseklik), (4, 24, 28))
+    zemin = tuple(int(v) for v in (zemin_rengi or (4, 24, 28))[:3])
+    canvas = Image.new("RGB", (genislik, yukseklik), zemin)
 
     # Odak kaydırma katsayısı (0.0 - 1.0)
     odak_oran = max(0.0, min(1.0, odak_x_yuzde / 100.0))
+    hedef_alt = yukseklik
 
     if foto_oran <= 0.78:
         # Doğal dikey portre (9:16 veya 4:5 portre)
@@ -746,19 +750,15 @@ def fotograftan_arkaplan(
         # Yatay veya kare fotoğraf (16:9 HD, 4:3, 1:1)
         # 1. Arka plan ambiyans ışıltısı (keskin kenar/boşluk olmaması için)
         ambiyans = foto.resize((genislik, yukseklik), Image.BILINEAR)
-        ambiyans = ambiyans.filter(ImageFilter.GaussianBlur(radius=40))
-        # Koyu overlay
+        ambiyans = ambiyans.filter(ImageFilter.GaussianBlur(radius=42))
         amb_draw = ImageDraw.Draw(ambiyans, "RGBA")
-        amb_draw.rectangle([0, 0, genislik, yukseklik], fill=(4, 24, 28, 150))
+        amb_draw.rectangle([0, 0, genislik, yukseklik], fill=zemin + (165,))
         canvas.paste(ambiyans, (0, 0))
 
-        # 2. Fotoğrafı başlığın başladığı yere KADAR indir.
-        #    Ölçekli tuvale oranla: 1920'lik tasarımda 1150.
+        # 2. Fotoğrafı başlığın altına kadar uzat (1920'lik tuvalde 1340).
         hedef_alt = int(FOTO_HEDEF_ALT * yukseklik / 1920)
         taban_alt = int(FOTO_ASGARI_ALT * yukseklik / 1920)
 
-        # ⚠️ BÜYÜTME TAVANI — bulanık basmaktansa daha kısa dur.
-        # Geniş fotoğrafta zoom = hedef_yukseklik / kaynak_yukseklik.
         tavan_alt = int(f_yukseklik * FOTO_AZAMI_BUYUTME)
         hedef_alt = max(taban_alt, min(hedef_alt, tavan_alt))
 
@@ -775,18 +775,27 @@ def fotograftan_arkaplan(
 
         canvas.paste(foto_k.resize((genislik, hedef_alt), Image.LANCZOS), (0, 0))
 
-        # Alt kenardaki keskin kesimi göl yansımasıyla yumuşat
-        _yansima_ekle(canvas, foto, hedef_alt, yukseklik)
+        # Çok kısa kaynak fotoğraflarda keskin alt çizgi kalmaması için yumuşak yansıma
+        if hedef_alt < int(1120 * yukseklik / 1920):
+            _yansima_ekle(canvas, foto, hedef_alt, yukseklik)
 
-    # 3. Fotoğraftan düz zemine YUMUŞAK geçiş.
-    #    Perde fotoğrafın bittiği yerin ÜSTÜNDE başlıyor ki fotoğrafın
-    #    alt kenarı düz bir çizgi olarak görünmesin — başlık zaten oraya
-    #    oturuyor ve okunması için karartma gerekiyor.
-    perde_bas = int(700 * yukseklik / 1920)
-    perde_son = int(1350 * yukseklik / 1920)
+    # 3. Fotoğraftan `zemin_rengi`ne kesintisiz kadife smoothstep geçiş.
+    #    Yatay karede perde `hedef_alt` çizgisine ULAŞMADAN %100 opaklaşır ki
+    #    keskin yatay kesim ve ters yansıma çizgisi matematiksel olarak imkânsız olsun.
+    if foto_oran <= 0.78:
+        perde_bas = int(720 * yukseklik / 1920)
+        perde_son = int(1290 * yukseklik / 1920)
+    elif hedef_alt < int(1120 * yukseklik / 1920):
+        # Kısa kaynaklarda `_yansima_ekle` alt boşluğu yumuşakça doldurur;
+        # perde yansıma bölgesinde 1290'a kadar akıcı erir.
+        perde_bas = int(min(hedef_alt * 0.65, 740 * yukseklik / 1920))
+        perde_son = int(1290 * yukseklik / 1920)
+    else:
+        perde_bas = int(min(hedef_alt * 0.52, 740 * yukseklik / 1920))
+        perde_son = int(min(max(perde_bas + 120, hedef_alt - 6), 1290 * yukseklik / 1920))
     mask = _perde_maskesi(genislik, yukseklik, perde_bas, perde_son)
 
-    koyu_zemin = Image.new("RGB", (genislik, yukseklik), (4, 24, 28))
+    koyu_zemin = Image.new("RGB", (genislik, yukseklik), zemin)
     canvas.paste(koyu_zemin, (0, 0), mask)
 
     # 4. Tek geçişli nazik kristal netleştirme (.info['arkaplan_islendi'] .copy() sonrası da korunur)
@@ -800,6 +809,11 @@ from .gorsel_arma import (
     IKONLAR,
     LOGO_KLASORU,
     LOGO_YOLU,
+    VURGU_AMBER,
+    VURGU_KIRMIZI,
+    VURGU_MAVI,
+    VURGU_TURKUAZ,
+    VURGU_YESIL,
     _bayragi_bas,
     _ikon_facebook,
     _ikon_instagram,
@@ -817,6 +831,7 @@ from .gorsel_arma import (
     serit_rengi,
     sirali_exif,
     split_portre_arkaplan,
+    vurgu_rengi_sec,
 )
 
 
@@ -832,6 +847,7 @@ def yaziyi_bas(
     veri_karti: dict | None = None,
     son_dakika: bool = False,
     haber: dict | None = None,
+    kaydir_oku: bool = True,
 ) -> Image.Image:
     """
     Arka planın üstüne başlığı, varsa özeti ve alt bilgiyi yazar.
@@ -906,12 +922,17 @@ def yaziyi_bas(
     gecis = max(1, serit_ust - serit_basi)
     for y in range(serit_basi, yukseklik):
         if y < serit_ust:
-            alfa = int(255 * ((y - serit_basi) / gecis) ** 1.6)
+            t = (y - serit_basi) / gecis
+            alfa = int(255 * (t * t * (3 - 2 * t)))  # smoothstep: başlangıç ve bitiş çizgisiz
         else:
             alfa = 255
         perde_ciz.line([(0, y), (genislik, y)], fill=renk + (alfa,))
 
     gorsel = Image.alpha_composite(gorsel.convert("RGBA"), perde).convert("RGB")
+
+    from . import hook_motoru as _hm
+    acil_renk = bool(son_dakika or (isinstance(haber, dict) and _hm.acil_haber_mi(haber)))
+    vurgu_renk = vurgu_rengi_sec(kategori, acil=acil_renk)
 
     # --- 3) Çok Katmanlı Difüzyon Gölgesi (Yazıyı arka plandan kristal gibi ayırır) ---
     golge = Image.new("RGBA", (genislik, yukseklik), (0, 0, 0, 0))
@@ -931,16 +952,19 @@ def yaziyi_bas(
 
     y = ozet_ust
     for satir in ozet_satirlari:
-        _formatli_satir_ciz(ciz, kenar, y, satir, punto=ozet_punto, spot=True, varsayilan_renk=(226, 232, 240))
+        _formatli_satir_ciz(
+            ciz, kenar, y, satir, punto=ozet_punto, spot=True,
+            varsayilan_renk=(226, 232, 240), vurgu_rengi=vurgu_renk,
+        )
         y += ozet_satir_y
 
     # --- 3.5) Editoryal Hook (Kanca) Çizimi (Yalnızca 9:16 / 1080x1920 Kapak Slaytlarında) ---
-    # ⚠️ `kanca_ciz` ayarı: projedeki her özellik kapatılabiliyor
-    # (`web_gorsel_ara`, `threadse_de_at`…), kancanın anahtarı yoktu.
     if haber and yukseklik >= 1800 and g.get("kanca_ciz", True):
         try:
-            from . import hook_motoru
-            gorsel = hook_motoru.hook_uygula(gorsel, haber, baslik_ust, ayarlar)
+            gorsel = _hm.hook_uygula(
+                gorsel, haber, baslik_ust, ayarlar,
+                son_dakika_rozeti=son_dakika,
+            )
             ciz = ImageDraw.Draw(gorsel)
         except Exception as e:
             log.warning("hook çiziminde hata: %s", e)
@@ -969,24 +993,19 @@ def yaziyi_bas(
             cta_metin = "★ Spor gündemini ve analizleri kaçırmamak için kaydet & takip et"
         else:
             cta_metin = "★ Günün özetini kaçırmamak için kaydet & takip et"
-        ciz.text((kenar, alt_bilgi_y - 36), cta_metin, font=cta_font, fill=(226, 170, 88))
-        _kaynak_satiri_ciz(ciz, kenar, alt_bilgi_y, kaynak, arsiv_ibaresi=arsiv_ibaresi)
-    elif yukseklik >= 1800:
-        # Kapak Slaytı (1080x1920): Carousel akışında detay slaytlarına geçiş oku
-        # Metin olmadan yalnızca şık bir "→" oku kullanılır; hem Carousel'de kaydırma yönünü
-        # gösterir hem de Reels/TikTok/Shorts video formatında gereksiz metin karmaşası yaratmaz.
-        # Düşeyde sağdaki sosyal medya logolarıyla (y_merkez) tam ortalanır.
+        ciz.text((kenar, alt_bilgi_y - 36), cta_metin, font=cta_font, fill=vurgu_renk)
+        _kaynak_satiri_ciz(ciz, kenar, alt_bilgi_y, kaynak, arsiv_ibaresi=arsiv_ibaresi, vurgu_rengi=vurgu_renk)
+    elif yukseklik >= 1800 and kaydir_oku:
+        # Çok sayfalı kapak / tur slaytı (1080x1920): Carousel akışında kaydırma yönü oku
         sw_metin = "→"
         sw_punto = 30
         sw_font = _font(sw_punto, EKSEN_KUCUK)
         sw_gen = ciz.textlength(sw_metin, font=sw_font)
 
-        # İdeal tam yatay orta
         sw_x_orta = genislik // 2
         sw_sol = sw_x_orta - (sw_gen / 2)
         sw_sag = sw_x_orta + (sw_gen / 2)
 
-        # Sağ güvenlik bariyeri: Sosyal medya ikonlarına ve dailybrief.co'ya taşmayı engelle
         if sw_sag + EMNIYET_BOSLUK > ikonlar_sol:
             sw_punto = 24
             sw_font = _font(sw_punto, EKSEN_KUCUK)
@@ -994,14 +1013,16 @@ def yaziyi_bas(
             sw_sol = sw_x_orta - (sw_gen / 2)
             sw_sag = sw_x_orta + (sw_gen / 2)
 
-        # Sol güvenlik bariyeri: Kaynak metninin orta oka taşmasını kesin olarak engelle
         azami_kaynak_sag = int(sw_sol - EMNIYET_BOSLUK)
-        _kaynak_satiri_ciz(ciz, kenar, alt_bilgi_y, kaynak, arsiv_ibaresi=arsiv_ibaresi, azami_sag_x=azami_kaynak_sag)
+        _kaynak_satiri_ciz(
+            ciz, kenar, alt_bilgi_y, kaynak,
+            arsiv_ibaresi=arsiv_ibaresi, azami_sag_x=azami_kaynak_sag,
+            vurgu_rengi=vurgu_renk,
+        )
 
-        # Düşeyde o satırdaki logolarla (y_merkez) tam ortalanmış çizim (anchor="mm")
-        ciz.text((sw_x_orta, y_merkez - 2), sw_metin, font=sw_font, fill=(226, 170, 88), anchor="mm")
+        ciz.text((sw_x_orta, y_merkez - 2), sw_metin, font=sw_font, fill=vurgu_renk, anchor="mm")
     else:
-        _kaynak_satiri_ciz(ciz, kenar, alt_bilgi_y, kaynak, arsiv_ibaresi=arsiv_ibaresi)
+        _kaynak_satiri_ciz(ciz, kenar, alt_bilgi_y, kaynak, arsiv_ibaresi=arsiv_ibaresi, vurgu_rengi=vurgu_renk)
 
     # Sosyal kanal ikonları sağ altta: "bu içerik şu kanallarda da var".
     gorsel = kanal_ikonlari_bas(gorsel, ayarlar, y_merkez)
@@ -1012,7 +1033,7 @@ def yaziyi_bas(
     ciz = ImageDraw.Draw(gorsel)
     ciz.rectangle(
         [kenar + 162, dikey_kenar + 50, kenar + 162 + 75, dikey_kenar + 58],
-        fill=(226, 170, 88),
+        fill=vurgu_renk,
     )
 
     if ulke_kodu:
@@ -1059,6 +1080,7 @@ def story_haber(
     veri_karti: dict | None = None,
     arsiv_ibaresi: bool = False,
     haber: dict | None = None,
+    kaydir_oku: bool = True,
 ) -> Image.Image:
     """
     Tek haberin %100 Native 9:16 (1080x1920) Kapak Slaytı.
@@ -1082,8 +1104,10 @@ def story_haber(
                 odak_x = int(haber["odak_x_yuzde"])
             except (ValueError, TypeError):
                 odak_x = 50
+        zemin = serit_rengi(kategori, story_ayarlar["gorsel"])
         arkaplan = fotograftan_arkaplan(
-            arkaplan, STORY_GENISLIK, STORY_YUKSEKLIK, odak_x_yuzde=odak_x
+            arkaplan, STORY_GENISLIK, STORY_YUKSEKLIK,
+            odak_x_yuzde=odak_x, zemin_rengi=zemin,
         )
 
     gorsel = yaziyi_bas(
@@ -1097,6 +1121,7 @@ def story_haber(
         veri_karti=veri_karti,
         son_dakika=son_dakika,
         haber=haber,
+        kaydir_oku=kaydir_oku,
     )
 
     # ⚠️ SON DAKİKA ETİKETİ ARTIK BURADA ÇİZİLMİYOR — `yaziyi_bas`

@@ -105,6 +105,39 @@ def serit_rengi(kategori: str, g: dict) -> tuple:
     return tuple(renkler.get(kategori, varsayilan))
 
 
+# Kategori/duygu bazlı kapak vurgu paleti (23 Ara 2026, kullanıcı onayı).
+# Koyu zemin (#16122E) üzerinde tüm tonlar yüksek WCAG kontrastı taşır:
+#   - Kriz/operasyon/asayiş: #F87171 (6.54:1; #EF4444 yalnızca 4.81 / açık zeminde 2.01 idi)
+#   - Ekonomi / genel:       #F59E0B (8.43:1)
+#   - Teknoloji / bilim:     #22D3EE (10.02:1)
+#   - Spor:                  #34D399 (9.42:1)
+#   - Dünya:                 #38BDF8 (8.45:1)
+VURGU_AMBER = (245, 158, 11)
+VURGU_KIRMIZI = (248, 113, 113)
+VURGU_TURKUAZ = (34, 211, 238)
+VURGU_YESIL = (52, 211, 153)
+VURGU_MAVI = (56, 189, 248)
+
+
+def vurgu_rengi_sec(kategori: str = "", acil: bool = False) -> tuple[int, int, int]:
+    """
+    Kapak tipografisi, kicker, logo çizgisi ve alt nokta için kategoriye
+    ve habere özgü yüksek kontrastlı vurgu rengi döndürür.
+    """
+    kat = (kategori or "").strip().lower()
+    if acil and kat not in ("ekonomi", "spor", "teknoloji", "bilim"):
+        return VURGU_KIRMIZI
+    if kat == "ekonomi":
+        return VURGU_AMBER
+    if kat in ("teknoloji", "bilim"):
+        return VURGU_TURKUAZ
+    if kat == "spor":
+        return VURGU_YESIL
+    if kat == "dunya":
+        return VURGU_MAVI
+    return VURGU_AMBER
+
+
 def _logoyu_bas(gorsel: Image.Image, x: int, y: int, boy: int = 144) -> Image.Image:
     """
     Sol üst veya belirtilen konuma DailyBrief dairesel logosunu basar (%50 büyütülmüş 144px).
@@ -224,12 +257,13 @@ def _kaynak_satiri_ciz(
     kaynak: str,
     arsiv_ibaresi: bool = False,
     azami_sag_x: int | None = None,
+    vurgu_rengi: tuple[int, int, int] = (226, 170, 88),
 ) -> int:
-    """Slaytın sol altına şık bir altın nokta ve kaynak adını yazar. Çizilen metnin sağ X koordinatını döner."""
+    """Slaytın sol altına şık bir vurgu noktası ve kaynak adını yazar. Çizilen metnin sağ X koordinatını döner."""
     from .make_image import EKSEN_KUCUK, _buyuk_harf, _font
 
     kucuk = _font(26, EKSEN_KUCUK)
-    ciz.ellipse([kenar, alt_bilgi_y + 8, kenar + 8, alt_bilgi_y + 16], fill=(226, 170, 88))
+    ciz.ellipse([kenar, alt_bilgi_y + 8, kenar + 8, alt_bilgi_y + 16], fill=vurgu_rengi)
     metin = _buyuk_harf(kaynak).replace("DAİLY", "DAILY").replace("BRİEF", "BRIEF")
     if arsiv_ibaresi:
         metin += "   ·   ARŞİV GÖRSELİ"

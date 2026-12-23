@@ -2286,6 +2286,16 @@ Hepsi yeşilse kaldığın yerden devam edebilirsin. Jeton süresi dolmuşsa
 
 ---
 
+## 10b. Görsel/UX ve Tekrar Koruması Güncellemesi (23 Ara 2026)
+
+- **Tek sayfalı kapak temizliği (`src/make_image.py`, `src/slaytlar.py`):** `haber_tek_sayfa: true` iken `story_haber(..., kaydir_oku=False)` geçilir; ölü `→` kaydırma oku kaldırıldı. Çok sayfalı/tur slaytları `kaydir_oku=True` ile oku korur.
+- **Çift `SON DAKİKA` ve kanca tekrarı engeli (`src/hook_motoru.py`, `config.yaml`):** Üstte kırmızı `SON DAKİKA` rozeti varken (`son_dakika_rozeti=True`) kicker ikinci kez `SON DAKİKA GELİŞMESİ` basmaz, alan etiketine düşer. Kanca örtüşme denetimi artık sansür öncesi `kanca_ham` üzerinden Türkçe 5 harf kök eşleşmesi (`baslik` + `ozet`) yapar; `silahla` → `silah` ile kapak içi yıldız tutarsızlığı giderildi.
+- **Kesintisiz kadife geçiş (`src/make_image.py`, `src/slaytlar.py`):** `FOTO_HEDEF_ALT: 1150 → 1340` (`FOTO_AZAMI_BUYUTME: 2.05`). `fotograftan_arkaplan(..., zemin_rengi=...)` doğrudan kategori şerit rengine erir; normal HD karelerde perde fotoğraf bitmeden %100 opaklaşır, kısa kaynaklarda `_yansima_ekle` yumuşak geçişi korur.
+- **Kategori/duygu bazlı vurgu paleti (`src/gorsel_arma.py`):** `vurgu_rengi_sec(kategori, acil)` yüksek WCAG kontrastlı palet uygular: kriz/acil (`turkiye`/`dunya`/`yasam`) `#F87171` (6.54:1), `ekonomi`/genel `#F59E0B`, `teknoloji`/`bilim` `#22D3EE`, `spor` `#34D399`, `dunya` `#38BDF8`. Logo çizgisi, nokta, özet vurgusu ve kancada tek kaynak.
+- **7 günlük `dHash` görsel tekrar koruması (`src/gorsel_kalite.py`, `src/slaytlar.py`, `scripts/onay_isle.py`, `scripts/son_dakika.py`):** Ham fotoğraf 64-bit `dHash` (`esik=8`) yayın anında `ayarlar.son_kapak_dhash` içine onaylanır; benzer görsel varsa alternatif haber karesi denenir, yoksa mevcut kare korunur.
+
+---
+
 ## 11. Bilinen riskler
 
 - ~~Cloudflare korumalı siteler GitHub runner IP'sine 403 dönebilir~~ →

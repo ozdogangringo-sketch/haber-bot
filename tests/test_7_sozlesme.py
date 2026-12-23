@@ -5155,8 +5155,12 @@ def test_kanca_govdeden_besleniyor_ve_kurallara_uyuyor() -> None:
             "puanı düşük haber kancada SON DAKİKA demiyor",
             "ibare değersizleşiyor — config eşiği 9, kanca onu baypas ediyor")
     denetle(bool(yuksek and "SON DAKİKA" in yuksek.get("kicker", "")),
-            "puanı yüksek haberde SON DAKİKA basılabiliyor",
+            "puanı yüksek haberde rozet yokken SON DAKİKA basılabiliyor",
             "kural fazla katı, ibare hiç kullanılamıyor")
+    yuksek_rozetli = hm.hook_olustur({**SD, "onem_puani": 10}, son_dakika_rozeti=True)
+    denetle(yuksek_rozetli is not None and "SON DAKİKA" not in yuksek_rozetli.get("kicker", ""),
+            "üstte kırmızı SON DAKİKA rozeti varken kicker ikinci kez SON DAKİKA basmıyor",
+            "aynı kapakta çift SON DAKİKA etiketi görünüyor")
 
     # --- ② nefes payı: kanca başlığa yapışmıyor ---
     z = Image.new("RGB", (1080, 1920), (28, 32, 44))
@@ -5313,48 +5317,33 @@ def test_kanca_govdeden_besleniyor_ve_kurallara_uyuyor() -> None:
             "alan bilgisi taşıyan kicker korunuyor",
             "temizlik fazla geniş, işe yarayan etiketler de silindi")
 
-    # --- ⑦ KANCA TEK RENK: AMBER ---
-    # Kullanıcı sordu: *"kırmızı çok dikkat çekici bir tonda değil,
-    # kırmızı renk tercihi doğru mu"* (9 Eyl 2026). ÖLÇÜLDÜ ve haklı
-    # çıktı — kırmızı #EF4444'ün göreli parlaklığı **0.229**, amberin
-    # (#F59E0B) yarısı; gölge dahil kontrast **2.02** ve büyük metin
-    # eşiği 3.0. Sebep fizik: göz parlaklığı ağırlıklı olarak YEŞİL
-    # kanaldan okuyor (WCAG R.21/G.72/B.07) ve doymuş kırmızının yeşili
-    # yok. Eşiği geçecek kadar açmak (#FCA5A5) onu pembe yapıyor.
-    # Kullanıcı kararı: **her şey amber** — zaten markanın rengi.
-    #
-    # ⚠️ DAVRANIŞA bakılıyor, sabit listesine değil: birisi paleti geri
-    # getirip `hook_olustur`u kırmızı döndürür hâle getirirse çizilen
-    # piksel yakalanır.
+    # --- ⑦ KATEGORİ / DUYGU BAZLI VURGU PALETİ (23 Ara 2026) ---
+    # Kullanıcı kararı: tüm haberlerin aynı amber tonda çıkması afiş körlüğü
+    # yaratıyordu; kriz/acil → editoryal mercan-kırmızı (#F87171, koyu zeminde
+    # 6.54:1 WCAG kontrastı), ekonomi/genel → amber (#F59E0B), teknoloji/bilim
+    # → camgöbeği (#22D3EE), spor → zümrüt yeşili (#34D399), dünya → mavi (#38BDF8).
     _z = Image.new("RGB", (1080, 1920), (28, 32, 44))
     _acil = {"kategori": "turkiye", "onem_puani": 10,
              "ig_baslik": "Depremde çok sayıda bina ağır hasar gördü",
              "kanca": "İKİ İLDE OKULLAR TATİL"}
-    _cizili = hm.hook_uygula(_z.copy(), _acil, 1150, None)
-    # ⚠️ EŞİK 60, 110 DEĞİL: kırmızı metin (239,68,68) koyu zeminde
-    # yalnızca ~87 birim fark üretiyor ve 110 eşiğini GEÇEMİYOR —
-    # sabotajda maske boş kalıp yanlış denetim patlıyordu. (O boşluk
-    # kırmızının sönüklüğünü zaten kanıtlıyor ama teşhisi gizliyor.)
-    # Amber aynı zeminde ~143 üretiyor.
+    _cizili = hm.hook_uygula(_z.copy(), _acil, 1150, None, son_dakika_rozeti=True)
     _fark = ImageChops.difference(_z, _cizili).convert("L") \
         .point(lambda v: 255 if v > 60 else 0)
     _kutu = _fark.getbbox()
     denetle(_kutu is not None, "acil haberde kanca çiziliyor",
             "renk denetimi ölçecek piksel bulamıyor")
     if _kutu:
-        # Çizilen metin piksellerinin en doygun olanlarına bak
         _px = _cizili.crop(_kutu).convert("RGB")
         _maske = _fark.crop(_kutu)
         _renkli = [pk for pk, m in zip(_px.get_flattened_data(), _maske.get_flattened_data())
-                   if m and pk[0] > 150 and pk[0] - pk[2] > 60]
-        denetle(bool(_renkli), "kancada vurgu rengi basılıyor",
+                   if m and pk[0] > 180 and pk[0] - pk[2] > 60]
+        denetle(bool(_renkli), "acil kancada yüksek kontrastlı mercan-kırmızı basılıyor",
                 "hiç sıcak renkli piksel yok")
         if _renkli:
             _g = sum(pk[1] for pk in _renkli) / len(_renkli)
-            denetle(_g > 120,
-                    f"vurgu rengi AMBER (ortalama yeşil kanal {_g:.0f})",
-                    "kırmızıya dönülmüş — amber G=158, kırmızı G=68; "
-                    "kırmızı bu zeminde kontrast 2.02 veriyor, eşik 3.0")
+            denetle(90 <= _g <= 135,
+                    f"acil vurgu rengi yüksek kontrastlı #F87171 bandında (ortalama G={_g:.0f})",
+                    "beklenen mercan-kırmızı paletinden sapmış — eski sönük #EF4444 (G=68) yasak")
 
     # --- ⑧ PUNTO ALANI DOLDURUYOR, SATIR ARALIĞI ORANTILI ---
     # Kullanıcı: *"bu hook metninin maks boyutu neye göre değişiyor,

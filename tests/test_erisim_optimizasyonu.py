@@ -449,7 +449,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
 
         k_kyk = hook_motoru.hook_olustur({
             "kategori": "turkiye",
-            "kanca": "KAYITLAR BAŞLADI",
+            "kanca": "E-DEVLET ÜZERİNDEN ALINACAK",
             "ig_baslik": "KYK yurt başvuruları başladı",
             "slayt_ozet": "Üniversite öğrencileri için yurt kayıtları 15 Eylül'e kadar sürecek.",
             "onem_puani": 8,
@@ -654,6 +654,98 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             )
         self.assertEqual(sonuc, {1: (8, 7)})
         self.assertEqual(m_post.call_args.kwargs["timeout"], 35)
+
+    def test_gorsel_ux_ve_dhash_iyilestirmeleri(self):
+        """Tek sayfa oku kalkar, çift SON DAKİKA engellenir, kategori renkleri, yumuşak geçiş ve dHash çalışır."""
+        import sqlite3
+        from PIL import Image, ImageChops, ImageDraw
+        from src import gorsel_arma, gorsel_kalite, hook_motoru, make_image
+
+        # 1) Tek sayfa kapakta sağa kaydır (→) oku yok, çok sayfalıda var
+        ham = Image.new("RGB", (1200, 675), (40, 75, 110))
+        tek = make_image.story_haber(
+            "Kısa test başlığı", "Test özeti burada", "TRT", AYARLAR,
+            arkaplan=ham.copy(), kategori="ekonomi", kaydir_oku=False,
+        )
+        cok = make_image.story_haber(
+            "Kısa test başlığı", "Test özeti burada", "TRT", AYARLAR,
+            arkaplan=ham.copy(), kategori="ekonomi", kaydir_oku=True,
+        )
+        # Ok tam ortada (x≈540, y≈1560) — iki kare arasındaki fark yalnızca ok bölgesi olmalı
+        fark_kutu = ImageChops.difference(tek, cok).convert("L").point(lambda v: 255 if v > 40 else 0).getbbox()
+        self.assertIsNotNone(fark_kutu, "kaydir_oku=True iken → oku çizilmeli")
+        self.assertTrue(500 <= fark_kutu[0] and fark_kutu[2] <= 580, f"Fark orta ok dışında: {fark_kutu}")
+
+        # 2) Kırmızı SON DAKİKA rozeti varken kicker ikinci kez SON DAKİKA basmamalı
+        hk = hook_motoru.hook_olustur(
+            {
+                "kategori": "ekonomi",
+                "onem_puani": 9,
+                "ig_baslik": "Emekliye zamda yeni model masada",
+                "slayt_ozet": "Kaynağın %60'ı eşit dağıtılacak.",
+                "kanca": "İKİ AŞAMALI ARTIŞ PLANI",
+            },
+            ayarlar=AYARLAR,
+            son_dakika_rozeti=True,
+        )
+        self.assertIsNotNone(hk)
+        self.assertNotIn("SON DAKİKA", hk.get("kicker", ""))
+        self.assertIn("EKONOMİ", hk.get("kicker", ""))
+
+        # 3) Sansür öncesi ham metinle kök örtüşme (#905485: SİL*HLAR / silahı / ele geçirildi)
+        hk_dhkp = hook_motoru.hook_olustur(
+            {
+                "kategori": "turkiye",
+                "onem_puani": 8,
+                "ig_baslik": "İstanbul'da DHKP/C operasyonu: 2 LAV silahı ve 10 el bombası ele geçirildi",
+                "slayt_ozet": "Kağıthane'de durdurulan araçta 2 LAV silahı ve 10 el bombası ele geçirildi",
+                "kanca": "EYLEM ÖNCESİ SİLAHLAR ELE GEÇİRİLDİ",
+            },
+            ayarlar=AYARLAR,
+        )
+        self.assertIsNone(hk_dhkp, "Sansür yıldızı kök eşleşmesini kırıp tekrar kancayı geçirmemeli")
+
+        # 4) config yumusatilacak içinde 'silah' tutarlılığı
+        kokler = AYARLAR["icerik_filtresi"]["yumusatilacak"]
+        self.assertIn("silah", kokler)
+        self.assertNotIn("silahla", kokler)
+
+        # 5) Kategori / durum bazlı yüksek kontrastlı vurgu renkleri
+        self.assertEqual(gorsel_arma.vurgu_rengi_sec("turkiye", acil=True), gorsel_arma.VURGU_KIRMIZI)
+        self.assertEqual(gorsel_arma.vurgu_rengi_sec("ekonomi", acil=True), gorsel_arma.VURGU_AMBER)
+        self.assertEqual(gorsel_arma.vurgu_rengi_sec("teknoloji"), gorsel_arma.VURGU_TURKUAZ)
+        self.assertEqual(gorsel_arma.vurgu_rengi_sec("spor"), gorsel_arma.VURGU_YESIL)
+        self.assertEqual(gorsel_arma.vurgu_rengi_sec("dunya"), gorsel_arma.VURGU_MAVI)
+
+        # 6) Yatay fotoğraf zemin rengine tam erir (hedef_alt çizgisinde keskin fark yok)
+        canli = Image.new("RGB", (1200, 675), (210, 180, 140))
+        zemin = (44, 32, 16)
+        ark = make_image.fotograftan_arkaplan(canli, 1080, 1920, zemin_rengi=zemin)
+        alt_px = ark.getpixel((540, 1340))
+        self.assertTrue(all(abs(alt_px[i] - zemin[i]) <= 6 for i in range(3)), f"Alt bant zemine erimedi: {alt_px} != {zemin}")
+
+        # 7) 7 günlük dHash algısal tekrar koruması
+        foto_a = Image.new("RGB", (600, 400), (20, 40, 80))
+        d_a = ImageDraw.Draw(foto_a)
+        d_a.rectangle([40, 40, 260, 340], fill=(230, 190, 90))
+        d_a.ellipse([320, 90, 520, 290], fill=(200, 80, 70))
+        foto_a_kucuk = foto_a.resize((400, 266), Image.BILINEAR)
+
+        foto_b = Image.new("RGB", (600, 400), (190, 200, 210))
+        d_b = ImageDraw.Draw(foto_b)
+        d_b.polygon([(0, 400), (300, 40), (600, 400)], fill=(25, 110, 60))
+
+        con = sqlite3.connect(":memory:")
+        con.execute("CREATE TABLE ayarlar (anahtar TEXT PRIMARY KEY, deger TEXT)")
+        gorsel_kalite.son_kapak_aday_hash_kaydet(con, 101, foto_a)
+        gorsel_kalite.son_kapak_hash_onayla(con, 101)
+        tekrar_ayni, _ = gorsel_kalite.gorsel_tekrar_mi(foto_a_kucuk, 102, con)
+        tekrar_kendi, _ = gorsel_kalite.gorsel_tekrar_mi(foto_a_kucuk, 101, con)
+        tekrar_farkli, _ = gorsel_kalite.gorsel_tekrar_mi(foto_b, 102, con)
+        self.assertTrue(tekrar_ayni, "Yeniden boyutlandırılmış aynı kare dHash ile yakalanmalı")
+        self.assertFalse(tekrar_kendi, "Aynı haber kendini tekrar saymamalı")
+        self.assertFalse(tekrar_farkli, "Farklı fotoğraf tekrar sayılmamalı")
+        con.close()
 
 
 if __name__ == "__main__":

@@ -961,11 +961,14 @@ def yayinla(con, ayarlar, haberler, mesaj_id, basan, kanallar: str | None = None
         for _h in (haberler or [])
     )
     if not _oto_haber_disi:
+        from src import gorsel_kalite as _gk
         for _h in (haberler or []):
             _hh = dict(_h) if hasattr(_h, "keys") else (_h or {})
             _ham = str(_hh.get("golge_karar") or "")
             _k, _, _n = _ham.partition("|")
             db.red_gunlugune_yaz(con, _hh, "yayin", basan=basan, golge=(_k, _n))
+            if _hh.get("id"):
+                _gk.son_kapak_hash_onayla(con, _hh["id"], _hh.get("gorsel_yolu"))
     con.commit()
 
     # Her haber (elle veya otomatik) yayınlandığında 3-tur boş sayacını sıfırla

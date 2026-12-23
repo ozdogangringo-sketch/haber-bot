@@ -373,8 +373,8 @@ def ciz_minimal_vurgu(
         kdraw.rounded_rectangle(
             [px1, py1, px2, py2],
             radius=max(10, (py2 - py1) // 2),
-            fill=(8, 12, 20, 185),
-            outline=(255, 255, 255, 36),
+            fill=(8, 12, 20, 195),
+            outline=(255, 255, 255, 42),
             width=1,
         )
         # Hapın sol kenarını başlık hizasıyla (x) eşitlemek için metni içeri kaydır.
@@ -385,8 +385,8 @@ def ciz_minimal_vurgu(
             kdraw.rounded_rectangle(
                 [x, py1, px2 + kayma, py2],
                 radius=max(10, (py2 - py1) // 2),
-                fill=(8, 12, 20, 185),
-                outline=(255, 255, 255, 36),
+                fill=(8, 12, 20, 195),
+                outline=(255, 255, 255, 42),
                 width=1,
             )
             kdraw.text((x + kayma, y), kicker, font=f_kicker, fill=renk)
@@ -530,20 +530,20 @@ def _basliktan_hook_metinleri(baslik: str, konu: str = "") -> tuple[str, str]:
     return tr_upper(t1), tr_upper(t2)
 
 
+_HOOK_STOP_KELIMELER = {
+    "ve", "ile", "icin", "bir", "bu", "da", "de", "mi", "mu",
+    "cok", "daha", "yeni", "ilk", "son", "olan", "gibi", "gore",
+    "kadar", "sonra", "once", "olarak", "uzere", "yuzde",
+}
+
+
 def _basliktan_farkli_mi(t1: str, t2: str, baslik: str,
-                         azami_ortusme: float = 0.70) -> bool:
+                         azami_ortusme: float = 0.60) -> bool:
     """
     Kanca metni başlıktan GERÇEKTEN farklı bir şey söylüyor mu?
 
-    ⚠️ KULLANICI KARARI (9 Eyl 2026): *"kancayla başlık tamamen farklı
-    olmalı"*. Ekran görüntüsünde kanca *"APPLE İPHONE FİYATLARINA / %25
-    ZAM YAPTI"* diyordu, 100 piksel altındaki başlık ise *"Apple iPhone
-    fiyatlarına %25 zam yaptı: …"* — aynı cümle iki kez.
-
-    Sebep yapısal: `_basliktan_hook_metinleri` başlığı kelime sayısına
-    göre ortadan ikiye bölüyor, yani ürettiği şey tanım gereği başlığın
-    bir DİLİMİ. Docstring "özü çıkarır" dese de yaptığı dilimlemek.
-
+    Türkçe çekim eklerini (silahlar/silahı, geçirildi/geçirdi gibi)
+    yakalamak için 5+ harfli sözcüklerde ilk 5 harf kökü karşılaştırılır.
     Ölçüt: kancadaki anlamlı kelimelerin `azami_ortusme` kadarı başlıkta
     da geçiyorsa kanca bilgi eklemiyor demektir → hiç çizilmez.
     """
@@ -551,17 +551,18 @@ def _basliktan_farkli_mi(t1: str, t2: str, baslik: str,
 
     from . import dogrula
 
-    # ⚠️ TÜRKÇE "İ" TUZAĞI — BEŞİNCİ KEZ. Düz `.lower()` "İPHONE"u
-    # "i̇phone" (noktalı i) yapıyor ve "iphone" ile EŞLEŞMİYOR. İlk
-    # yazımda tam bu yüzden `APPLE İPHONE FİYATLARINA / %25 ZAM YAPTI`
-    # kancası, başlıkla birebir aynı olduğu hâlde filtreden GEÇTİ.
-    # `dogrula._sadelestir` projenin ortak normalizeri — altıncı bir
-    # varyant yazma.
     def _kelimeler(metin):
-        return {
-            k for k in _re.findall(r"\w+", dogrula._sadelestir(metin or ""))
-            if len(k) > 2 or k.isdigit()
-        }
+        sonuc = set()
+        for k in _re.findall(r"\w+", dogrula._sadelestir(metin or "")):
+            if k in _HOOK_STOP_KELIMELER:
+                continue
+            if k.isdigit():
+                sonuc.add(k)
+            elif len(k) >= 5:
+                sonuc.add(k[:5])
+            elif len(k) > 2:
+                sonuc.add(k)
+        return sonuc
 
     kanca = _kelimeler(f"{t1} {t2}")
     if not kanca:
@@ -668,36 +669,51 @@ def _gorsel_filtrele(metin: str, ayarlar: dict | None = None) -> str:
     return metin
 
 
-def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
+KIRMIZI_DESENLER = [
+    r"ceza", r"rekor ceza", r"tutukla", r"mahkeme", r"asayis", r"saldiri", r"saldırı",
+    r"kaza", r"sehit", r"şehit", r"operasyon", r"deprem", r"yangin", r"yangın",
+    r"uyari", r"uyarı", r"kriz", r"tehdit", r"tehlike", r"flas", r"flaş",
+    r"son dakika", r"panik", r"agir darbe", r"ağır darbe", r"bomba", r"dhkp",
+    r"fiyat artisi", r"zam", r"rekor zam",
+    r"mahsur", r"kurtar", r"istifa", r"gozalti", r"gözaltı", r"patlama",
+]
+
+
+def acil_haber_mi(haber: dict) -> bool:
+    """Haberin kriz, asayiş, yargı, operasyon veya acil gelişme taşıyıp taşımadığını belirler."""
+    if not isinstance(haber, dict):
+        return False
+    baslik = (haber.get("ig_baslik") or haber.get("baslik_orj") or "").lower()
+    ozet = (haber.get("slayt_ozet") or haber.get("ozet_orj") or "").lower()
+    metin_tum = f"{baslik} {ozet}"
+    return any(re.search(d, metin_tum) for d in KIRMIZI_DESENLER)
+
+
+def hook_olustur(
+    haber: dict,
+    ayarlar: dict | None = None,
+    son_dakika_rozeti: bool = False,
+) -> dict | None:
     """
     Haber verisinden akıllı editoryal hook konfigürasyonunu çıkarır.
     Format, renk ve başlık metinlerini otomatik belirler.
+    `son_dakika_rozeti=True` iken üstte kırmızı "SON DAKİKA" rozeti zaten
+    basılı olduğundan kicker'da ikinci kez "SON DAKİKA" tekrarlanmaz.
     """
-    # 1. Renk Belirleme (Kritiklik / Duygu Analizi)
+    # 1. Duygu / Kritik Durum Analizi
     kategori = (haber.get("kategori") or "turkiye").lower()
     baslik = (haber.get("ig_baslik") or haber.get("baslik_orj") or "").lower()
     ozet = (haber.get("slayt_ozet") or haber.get("ozet_orj") or "").lower()
     metin_tum = f"{baslik} {ozet}"
 
-    kirmizi_desenler = [
-        r"ceza", r"rekor ceza", r"tutukla", r"mahkeme", r"asayis", r"saldiri",
-        r"kaza", r"sehit", r"operasyon", r"deprem", r"yangin", r"uyari", r"kriz",
-        r"tehdit", r"tehlike", r"flas", r"son dakika", r"panik", r"agir darbe",
-        r"fiyat artisi", r"zam", r"rekor zam",
-        r"mahsur", r"kurtar", r"istifa", r"gozalti", r"gözaltı", r"patlama",
-    ]
-    # ⚠️ Bu tespit artık RENK seçmiyor (kanca tek renk: amber).
-    # Tek işi kaldı: "SON DAKİKA" ibaresinin çıkabileceği haber türünü
-    # işaretlemek. Adı da onu söylüyor — `renk_adi` diye kalsaydı bir
-    # sonraki okuyan renk sanırdı.
-    acil_haber = any(re.search(d, metin_tum) for d in kirmizi_desenler)
+    acil_haber = acil_haber_mi(haber)
 
     # 2. Konuya ve Duyguya Uygun Kicker Belirleme
     # ⚠️ "SON DAKİKA" İBARESİ PUANA BAĞLI — eşik config → son_dakika_etiket_esigi: 9.
-    # ⚠️ İÇİ BOŞ KICKER'LAR KALDIRILDI ("DİKKAT ÇEKEN GELİŞME", "TARİHİ BAŞARI" vb.).
-    # Uyacak etiket yoksa kicker BOŞ kalır ve satır hiç çizilmez.
+    # ⚠️ Üstte kırmızı SON DAKİKA rozeti varsa (son_dakika_rozeti=True) çift basılmaz;
+    #    doğrudan alan kicker'ına düşülür.
     metin_ogrenci = re.sub(r"\byurt\s*dış\w*\b", " ", metin_tum)
-    if acil_haber and _son_dakika_esigini_geciyor(haber):
+    if acil_haber and _son_dakika_esigini_geciyor(haber) and not son_dakika_rozeti:
         kicker = "● SON DAKİKA GELİŞMESİ"
     elif kategori == "spor":
         kicker = "● SPOR GÜNDEMİ"
@@ -705,7 +721,7 @@ def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
         kicker = "● SAVUNMA SANAYİİ"
     elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_ogrenci) for w in ["öğrenci", "öğrenciler", "yurt", "yurtlar", "ösym", "dgs", "yks", "kyk", "burs", "burslar", "üniversite", "sınav"]):
         kicker = "● ÖĞRENCİLERİN DİKKATİNE"
-    elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["zam", "enflasyon", "bist", "faiz", "dolar", "euro", "petrol", "altın", "mevduat"]):
+    elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["zam", "enflasyon", "bist", "faiz", "dolar", "euro", "petrol", "altın", "mevduat", "emekli", "asgari", "maaş", "sgk"]):
         kicker = "● PİYASA & EKONOMİ"
     elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["epdk", "doğalgaz", "elektrik", "akaryakıt", "benzin", "motorin", "botaş", "enerji"]):
         kicker = "● ENERJİ & PİYASA"
@@ -713,6 +729,8 @@ def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
         kicker = "● YARGI & HUKUK"
     elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["meteoroloji", "fırtına", "sağanak", "kar yağışı", "sarı kod", "turuncu kod", "hava durumu"]):
         kicker = "● METEOROLOJİ & UYARI"
+    elif kategori == "ekonomi":
+        kicker = "● PİYASA & EKONOMİ"
     elif kategori in ["teknoloji", "bilim"]:
         kicker = "● TEKNOLOJİ DÜNYASI"
     else:
@@ -745,11 +763,18 @@ def hook_olustur(haber: dict, ayarlar: dict | None = None) -> dict | None:
     ozet_ham = (haber.get("slayt_ozet") or "").strip()
     kanca_ham = (haber.get("kanca") or "").strip()
     if kanca_ham:
-        kanca = _gorsel_filtrele(kanca_ham, ayarlar)
-        t1, t2 = _dengeli_bol(tr_upper(kanca).split())
-        # ⚠️ A KURALI — KULLANICI KARARI: kanca başlığı veya özeti tekrarlıyorsa HİÇ
-        # ÇİZİLMEZ. Bilgi eklemeyen bir kanca gürültüdür.
-        if _basliktan_farkli_mi(t1, t2, baslik_ham) and _ozetten_farkli_mi(t1, t2, ozet_ham):
+        # ⚠️ Benzerlik denetimi SANSÜR ÖNCESİ ham metinle yapılmalı:
+        # `_gorsel_filtrele` yıldız koyduğunda ("SİL*HLAR") `\w+` kelimeyi
+        # ikiye bölüp başlık/özetle kök eşleşmesini kırıyordu (#905485).
+        ham_t1, ham_t2 = _dengeli_bol(tr_upper(kanca_ham).split())
+        birlesik = f"{baslik_ham} {ozet_ham}".strip()
+        if (
+            _basliktan_farkli_mi(ham_t1, ham_t2, baslik_ham)
+            and _ozetten_farkli_mi(ham_t1, ham_t2, ozet_ham)
+            and _basliktan_farkli_mi(ham_t1, ham_t2, birlesik, azami_ortusme=0.70)
+        ):
+            kanca = _gorsel_filtrele(kanca_ham, ayarlar)
+            t1, t2 = _dengeli_bol(tr_upper(kanca).split())
             # Başlıkta ve kancada rakam yoksa, doğrulanmış güçlü vurgu_sayi ile stat_punch üret
             if (
                 v_sayi
@@ -831,11 +856,14 @@ def hook_uygula(
     haber: dict,
     baslik_ust: int,
     ayarlar: dict | None = None,
+    son_dakika_rozeti: bool = False,
 ) -> Image.Image:
     """
     Verilen kapak görseline akıllı konumlandırmayla editoryal hook'u çizer.
     """
-    hook_veri = hook_olustur(haber, ayarlar=ayarlar)
+    from . import gorsel_arma
+
+    hook_veri = hook_olustur(haber, ayarlar=ayarlar, son_dakika_rozeti=son_dakika_rozeti)
     if not hook_veri:
         return gorsel
 
@@ -846,14 +874,26 @@ def hook_uygula(
         y = max(400, baslik_ust - 190)
 
     x = 74
-    renk = AMBER
+    kategori = (haber.get("kategori") or "turkiye") if isinstance(haber, dict) else "turkiye"
+    acil = bool(acil_haber_mi(haber) or son_dakika_rozeti)
+    renk = gorsel_arma.vurgu_rengi_sec(kategori, acil=acil)
     fmt = hook_veri.get("format", "stat_punch")
 
     def _ciz(hedef: Image.Image, ust: int) -> Image.Image:
-        """Kancayı verilen üst koordinata çizer — iki geçişte de aynı yol."""
+        """Kancayı verilen üst koordinata çizer — arka planda bina/tabela olsa da okunur."""
+        temel = hedef
+        if konum == "foto":
+            try:
+                sis = Image.new("RGBA", hedef.size, (0, 0, 0, 0))
+                s_ciz = ImageDraw.Draw(sis)
+                s_ciz.ellipse([x - 160, ust - 70, TUVAL_GENISLIK - 40, ust + 280], fill=(4, 8, 16, 105))
+                sis = sis.filter(ImageFilter.GaussianBlur(72))
+                temel = Image.alpha_composite(hedef.convert("RGBA"), sis).convert(hedef.mode)
+            except Exception:
+                temel = hedef
         if fmt == "stat_punch":
             return ciz_stat_punch(
-                hedef,
+                temel,
                 x=x,
                 y=ust,
                 num_txt=hook_veri.get("num_txt", ""),
@@ -865,7 +905,7 @@ def hook_uygula(
                 renk=renk,
             )
         return ciz_minimal_vurgu(
-            hedef,
+            temel,
             x=x,
             y=ust,
             kicker=hook_veri.get("kicker", "● ÖNE ÇIKAN GELİŞME"),
