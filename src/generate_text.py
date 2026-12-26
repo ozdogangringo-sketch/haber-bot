@@ -209,11 +209,15 @@ Deprem, kaza, saldırı gibi haberlerde can kaybı güncellenir. "47 kişi öld�
 
 ★ YÜKSEK ETKİLİ KANCA (HOOK) VE EDİTORYAL BAŞLIK İLKELERİ ★
 Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifleri` dizisine ekle:
-  1. [Dinamik Sonuç Başlığı]: Olayın sonucunu, anlaşma bedelini veya resmi kararı doğrudan ilk kelimelerde ve aktif bir fiille veren başlık ("Fenerbahçe Amrabat transferini bitirdi: 15M€ ödenecek", "Fed faizi 25 baz puan indirdi").
-  2. [Rakam & Veri Odaklı Başlık]: En çarpıcı oranı, sayıyı veya hedefi öne çıkaran başlık ("Yıllık enflasyon 8 ayın dibinde: %42'ye geriledi", "THYAO için hedef fiyat 450 TL'ye yükseltildi").
-  3. [Vurucu Karar / Söylem Başlığı]: Liderin veya kurumun can alıcı kararını/sözünü aktaran başlık ("Bakan Bolat: İhracatta tüm zamanların aylık rekoru kırıldı").
+  1. [Dinamik Sonuç Başlığı]: Olayın sonucunu, anlaşma bedelini veya resmi kararı tek nefeste, aktif bir fiille veren düz başlık ("Fenerbahçe Amrabat transferini 15 milyon € karşılığında bitirdi", "Fed faizi 25 baz puan indirdi").
+  2. [Rakam & Veri Odaklı Başlık]: En çarpıcı oranı, sayıyı veya hedefi tek cümlede öne çıkaran düz başlık ("Yıllık enflasyon 8 ayın en düşük seviyesi olan %42'ye geriledi", "THYAO için hedef fiyat 450 ₺'ye yükseltildi").
+  3. [Vurucu Karar / Söylem Başlığı]: Liderin veya kurumun aldığı somut kararı merak uyandırıcı düz cümleyle aktaran başlık ("Emekli maaşlarında 65 yaş ve prim günü kriteri masaya geldi").
 
 `ig_baslik` ALANINA BU 3 ALTERNATİF ARASINDAN EN GÜÇLÜ OLANINI SEÇ:
+  * DÜZ BAŞLIK ÖNCELİĞİ (ÖLÇÜLDÜ — 2,6× PAYLAŞIM FARKI): İki nokta üst üste (`:`) kalıbını ("Kurum: ...", "Duyurdu: ...", "Bakan X: ...") varsayılan olarak KULLANMA; özneyi, eylemi ve çarpıcı sonucu tek akıcı cümlede ver.
+    KÖTÜ: "TCMB açıkladı: Faiz değişmedi"  →  İYİ: "Merkez Bankası faizi %50'de sabit bıraktı"
+    KÖTÜ: "DHKP/C operasyonu: 2 LAV silahı bulundu"  →  İYİ: "İstanbul'daki DHKP/C operasyonunda 2 LAV silahı ele geçirildi"
+    İki nokta yalnızca kısa birebir alıntı gerektiğinde veya tek cümleye sığmayan çift veride istisnai olarak kullanılabilir.
   * Başlık akışta kaydırmayı durduran profesyonel bir KANCA olmalı, ancak ASLA gerçeği manipüle etmemeli.
   * Takipçi başlığı okuduğunda NE OLDUĞUNU ilk 0.5 saniyede %100 öğrenmiş olmalıdır.
   * YASAK PASİF KALIPLAR: "...'a ilişkin açıklama", "...hakkında konuştu", "...değerlendirdi", "...anlattı", "...mesaj verdi", "...gündeme getirdi", "...dikkat çekti". Bunları KESİNLİKLE KULLANMA.
@@ -1325,11 +1329,16 @@ arkadaşına atar mı?" diye sorar.
     (SGK gayrimenkul satışı, TÜBİTAK bursu, kontenjan/engel eşiği, yönetmelik,
     belediye rutin toplantısı, araç muayene/yeniden değerleme tablosu)
   · Yabancı ürün/yazılım/oyun kampanyası (Epic Games, Firefox VPN, yeni minivan)
+  · Türkiye'de kullanılamayan bölgesel yabancı lansman ("Avrupa'da / ABD'de erişime açıldı",
+    OpenAI Dots vb.) — yerli erişimi veya Türkiye etkisi YOKSA 3-4'ü geçmesin.
   · Rutin yabancı spor (F1 patron istifası, yabancı boks maçı, NBA haftalık ödül)
 
 1-3 — KAYDIRILIP GEÇİLECEK DOLGU:
-  · Soyut akademik/kurumsal rapor ve uzak bilim (WEF meslekler, Poincaré varsayımı,
-    Çin reaktör rekoru), yemek/turizm listesi (TasteAtlas), rutin protokol/demeç.
+  · Soyut akademik/kurumsal rapor, teknik jargon ve uzak bilim (WEF meslekler,
+    Poincaré varsayımı, teorem/benchmark, klinik faz 1-2/fare deneyi, hücre tedavisi
+    jargonu, Çin reaktör rekoru), yemek/turizm listesi (TasteAtlas), rutin protokol/demeç.
+  · Not: Türkiye'de herkesi ilgilendiren yerli teknoloji/AI (ör. yerli model BİLGE)
+    ve somut ücretsiz erişim bu kapsama GİRMEZ; 7-8 alabilir.
 
 ⚠️ REKLAMA 1 VER — EN ÖNEMLİ KURAL. Bir kaynağın KENDİ ürününü,
 aboneliğini ya da kampanyasını tanıttığı içerik haber DEĞİLDİR ve

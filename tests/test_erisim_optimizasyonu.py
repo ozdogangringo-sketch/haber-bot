@@ -747,6 +747,47 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         self.assertFalse(tekrar_farkli, "Farklı fotoğraf tekrar sayılmamalı")
         con.close()
 
+    def test_duz_baslik_promptu_ve_akademik_nis_filtresi(self):
+        """PROMPT düz başlığı teşvik eder; akademik/yabancı niş haberler gizli_oncelik'te geri düşer."""
+        # 1) PROMPT düz başlık kuralı ve iki noktasız örnekler
+        self.assertIn("DÜZ BAŞLIK ÖNCELİĞİ", generate_text.PROMPT)
+        self.assertIn("Merkez Bankası faizi %50'de sabit bıraktı", generate_text.PROMPT)
+        self.assertIn("BİLGE", generate_text.TOPLU_PUAN_PROMPT)
+        self.assertIn("Avrupa'da / ABD'de erişime", generate_text.TOPLU_PUAN_PROMPT)
+
+        # 2) akademik_nis_mi ayrımı (yabancı/akademik jargon vs yerli/anlaşılır bilim-teknoloji)
+        self.assertTrue(secim.akademik_nis_mi({"ig_baslik": "OpenAI 4 boyutlu Poincaré varsayımını çürüttü"}))
+        self.assertTrue(secim.akademik_nis_mi({"ig_baslik": "OpenAI kişisel ajanı Dots'u Avrupa'da erişime açtı"}))
+        self.assertTrue(secim.akademik_nis_mi({"ig_baslik": "Türkiye'de CAR-T hücre tedavisiyle 15 kan kanseri hastası iyileşti"}))
+        self.assertFalse(secim.akademik_nis_mi({"ig_baslik": "Yerli yapay zeka modeli BİLGE 11 Aralık'ta açılıyor"}))
+        self.assertFalse(secim.akademik_nis_mi({"ig_baslik": "NASA Mars yüzeyinde 3 yeni su rezervi keşfetti"}))
+
+        # 3) gizli_oncelik: aynı önem/paylaşım puanında yerli düz başlık, niş/iki noktalı haberi geçer
+        yerli = {
+            "kategori": "teknoloji",
+            "onem_puani": 7,
+            "paylasim_puani": 7,
+            "ig_baslik": "Yerli yapay zeka modeli BİLGE herkes için açıldı",
+            "yayin_tarihi": datetime.now(timezone.utc).isoformat(),
+        }
+        nis = {
+            "kategori": "teknoloji",
+            "onem_puani": 7,
+            "paylasim_puani": 7,
+            "ig_baslik": "OpenAI duyurdu: Kişisel ajan Dots Avrupa'da erişime açıldı",
+            "yayin_tarihi": datetime.now(timezone.utc).isoformat(),
+        }
+        self.assertGreater(secim.gizli_oncelik(yerli, AYARLAR), secim.gizli_oncelik(nis, AYARLAR))
+
+        # 4) 9+ büyük haber akademik_nis_mi cezasından muaf
+        buyuk_a = {**yerli, "onem_puani": 9, "ig_baslik": "Yeni önemli gelişme açıklandı"}
+        buyuk_b = {**nis, "onem_puani": 9, "ig_baslik": "Yeni klinik faz çalışması açıklandı"}
+        self.assertAlmostEqual(
+            secim.gizli_oncelik(buyuk_a, AYARLAR),
+            secim.gizli_oncelik(buyuk_b, AYARLAR),
+            places=2,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -260,6 +260,15 @@ _KURU_BULTEN_DESEN = re.compile(
     re.IGNORECASE,
 )
 
+_AKADEMIK_NIS_DESEN = re.compile(
+    r"(varsayım|teorem|poincar[ée]|benchmark|klinik\s+faz|faz\s*[123]\s*(?:çalışma|deney|sonuç)|"
+    r"fareler\s+üzerinde|laboratuvar\s+deney|protein\s+katlan|car-?t\b|hücre\s+tedavisi|"
+    r"gen\s+düzenleme|kuantum\s+(?:algoritma|çip|hesaplama)|kişisel\s+ajan|"
+    r"açık\s+kaynak\s+ağırlık|peer-?reviewed|bilimsel\s+makale|füzyon\s+reaktör|"
+    r"(?:avrupa|abd|amerika|çin)'d[ae]\s+(?:erişime|kullanıma)\s+aç)",
+    re.IGNORECASE,
+)
+
 _KATEGORI_BONUS = {
     "turkiye": 0.16,
     "spor": 0.13,
@@ -270,6 +279,13 @@ _KATEGORI_BONUS = {
     "bilim": 0.06,
     "kultur": 0.03,
 }
+
+
+def akademik_nis_mi(haber) -> bool:
+    """Soyut akademik/teknik jargon veya Türkiye'de erişilemeyen yabancı lansman sinyali."""
+    h = dict(haber) if hasattr(haber, "keys") else (haber or {})
+    metin = f"{h.get('ig_baslik') or ''} {h.get('baslik_orj') or ''}"
+    return bool(_AKADEMIK_NIS_DESEN.search(metin))
 
 
 def reyting_cekimi_var_mi(haber) -> bool:
@@ -305,6 +321,7 @@ def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> flo
 
     reyting_var = reyting_cekimi_var_mi(h)
     kuru_mu = kuru_bulten_mi(h)
+    nis_mu = akademik_nis_mi(h)
 
     puan = onem
     # Eski DB kayıtlarında paylasim=3-5 sıcak gündem haberleri olduğu için
@@ -316,8 +333,10 @@ def gizli_oncelik(haber, ayarlar: dict | None = None, mutabakat: int = 1) -> flo
         puan += 0.48
     if onem < 9 and kuru_mu:
         puan -= 0.45
+    if onem < 9 and nis_mu and not reyting_var:
+        puan -= 0.38
     if onem < 9 and ":" in baslik and not reyting_var:
-        puan -= 0.10
+        puan -= 0.12
     puan += min(4, max(0, (mutabakat or 1) - 1)) * 0.28
     puan += _KATEGORI_BONUS.get(kategori, 0.05)
     if re.search(r"\d", baslik):
