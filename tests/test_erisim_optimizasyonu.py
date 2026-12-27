@@ -811,6 +811,34 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         )
         self.assertEqual(filtre.tipografi_temizle("Saat 10:20 https://ornek.com mailto:a@b"), "Saat 10:20 https://ornek.com mailto:a@b")
 
+    def test_etkilesim_sorusu_gorunur_konum_ve_prompt(self):
+        """Etkileşim sorusu gövdenin önünde görünür alanda çıkar; çift sarmada tekrarlanmaz ve prompt boş bırakmaya izin verir."""
+        from src import caption
+
+        self.assertIn("2 saniyede cevaplayabileceği", generate_text.PROMPT)
+        self.assertIn("360 bin ₺ ceza sizce az mı", generate_text.PROMPT)
+        self.assertIn("boş string", generate_text.PROMPT.split("etkilesim_sorusu:")[1][:650])
+
+        for hid in (12, 13, 14, 15):
+            h = {
+                "id": hid,
+                "kaynak": "TRT Haber",
+                "ig_baslik": "İzmir'de trafikte tartışanlara 360 bin ₺ ceza kesildi",
+                "ig_caption": "Emniyet ekipleri iki sürücüye toplam 360 bin ₺ idari para cezası uyguladı.",
+                "etkilesim_sorusu": "360 bin ₺ ceza sizce az mı, yerinde mi, yoksa fazla mı",
+                "ig_hashtag": "turkiye, izmir, trafik, ceza, gundem",
+                "onem_puani": 8,
+            }
+            soru_tam = "360 bin ₺ ceza sizce az mı, yerinde mi, yoksa fazla mı?"
+            metin = caption.son_dakika_caption(h, [], AYARLAR)
+            soru_konum = metin.find(soru_tam)
+            govde_konum = metin.find("Emniyet ekipleri")
+            self.assertGreater(soru_konum, 0)
+            self.assertLess(soru_konum, govde_konum, "Soru gövdeden önce görünür alanda olmalı")
+            # İdempotence
+            metin2 = caption.son_dakika_caption(dict(h, ig_caption=metin), [], AYARLAR)
+            self.assertEqual(metin2.count(soru_tam), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

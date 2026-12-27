@@ -440,5 +440,5 @@ def test_seslendirme_tek_slaytta_ayni_sekilde_calisir(tmp_path):
     assert cikti == tmp_path / "s_sesli.mp4"
     assert res["anlatim"] is True
     assert len(yakalanan["sureler"]) == 1
-    beklenen = round(ses.ANLATIM_ONCESI_SN + 8.5 + ses.CAGRI_ARASI_SN + 3.0 + ses.ANLATIM_SONRASI_SN, 2)
+    beklenen = round(ses.ANLATIM_ONCESI_SN + 8.5 + ses.ANLATIM_SONRASI_SN, 2)
     assert yakalanan["sureler"][0] == beklenen

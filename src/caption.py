@@ -365,6 +365,7 @@ def son_dakika_caption(
         se_temiz = filtre.metni_yumusat(se_temiz, kelimeler)
         no_temiz = filtre.metni_yumusat(no_temiz, kelimeler)
         snv_temiz = filtre.metni_yumusat(snv_temiz, kelimeler)
+        etkilesim = filtre.metni_yumusat(etkilesim, kelimeler)
 
     etiketler = etiketleri_sec([h_dict], kanal="instagram", ayarlar=ayarlar)
 
@@ -384,6 +385,17 @@ def son_dakika_caption(
         ust_parcalar.append("🔴 SON DAKİKA")
     ust_parcalar.append(f"{baslik_onek}{baslik}")
 
+    # Kısa/ikili etkileşim sorusunu "Daha fazlası" altında kaybolmaması için
+    # doğrudan başlığın altına (ilk ~125 karakterlik görünür alana) taşı.
+    if etkilesim:
+        soru = etkilesim.strip()
+        if soru:
+            soru = soru[0].upper() + soru[1:]
+            if not soru.endswith(("?", "!", ".")):
+                soru += "?"
+            soru_onek = "• " if varyant == 2 else "💬 "
+            ust_parcalar.append(f"{soru_onek}{soru}")
+
     ek_parcalar = []
     if alinti_satiri:
         ek_parcalar.append(f"🗣️ {alinti_satiri}")
@@ -400,15 +412,6 @@ def son_dakika_caption(
         tek_etki = se_temiz or no_temiz
         if tek_etki:
             ek_parcalar.append(f"💡 {tek_etki}")
-
-    if etkilesim:
-        soru = etkilesim.strip()
-        if soru:
-            soru = soru[0].upper() + soru[1:]
-            if not soru.endswith(("?", "!", ".")):
-                soru += "?"
-            soru_onek = "💬 " if varyant == 0 else ("• " if varyant == 2 else "")
-            ek_parcalar.append(f"{soru_onek}{soru}")
 
     kuyruk_parcalar = []
     kaynak_adi = kaynak_gosterim_adi(h_dict.get("kaynak", ""), ayarlar or {})

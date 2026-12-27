@@ -286,8 +286,10 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
 - sana_etkisi: 1-2 CÜMLE (en fazla 25 kelime).
   * Haberin okuyucunun cebine, kredisini, mevduatını, portföyüne, faturasına veya günlük yaşamına doğrudan yansıması.
   * Yalın ve vurucu Türkçe cümleler kur. Asla markdown yıldız (**) kullanma. (Örn: "Mevduat getirilerinde yıllık %47 bandı korunurken ihtiyaç kredisi faizlerinde kısa vadede indirim beklenmiyor.")
-- etkilesim_sorusu: TEK CÜMLE. Okuyucunun fikrini soran, kutuplaştırmayan ama yorum yapma isteği uyandıran zekice soru.
-  (Örn: "Sizce TCMB'nin ilk faiz indirimi hangi ayda gelmeli?", "Bu hedef fiyat sonrası hisseyi takibe alır mısınız?")
+- etkilesim_sorusu: TEK KISA CÜMLE (en fazla 12 kelime). Okuyucunun 2 saniyede cevaplayabileceği, rakama/somut etkiye dayalı, kutuplaştırmayan ama yorum isteği uyandıran net/ikili soru.
+  * KÖTÜ (kurumsal anket — KULLANMA): "Yeni trafik cezaları hakkında ne düşünüyorsunuz?", "2027 Ramazan takvimini takip ediyor musunuz?", "Ev internetinizde mevcut upload hızı yeterli mi?"
+  * İYİ: "360 bin ₺ ceza sizce az mı, yerinde mi, yoksa fazla mı?", "1 milyon 875 bin ₺ destek İzmir'de kentsel dönüşüm için yeterli mi?", "Artış gelince faturaya zam yansır mı?"
+  * Takvim, tören veya saf resmi duyuru gibi doğal tartışma alanı olmayan haberlerde ZORLAMA; boş string ("") bırak.
 - neden_onemli: 1-2 CÜMLE. Haberin makro, stratejik veya jeopolitik etki boyutu. Genel geçer soyut laflar yerine somut etkiyi net bir dille yaz. Asla markdown yıldız (**) kullanma.
 - ⛔ `sana_etkisi` ve `neden_onemli` İÇİN İKİ MUTLAK YASAK — bunlar okura "yapay metin" hissi veren en büyük iki kalıp:
   * DUYGU ATFETME: bir topluluğun ne hissettiğini YAZMA. Kaynakta böyle bir cümle asla geçmez, uydurmuş olursun.
