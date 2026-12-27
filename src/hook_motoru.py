@@ -717,7 +717,12 @@ def hook_olustur(
         kicker = "● SON DAKİKA GELİŞMESİ"
     elif kategori == "spor":
         kicker = "● SPOR GÜNDEMİ"
-    elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in ["savunma", "siha", "iha", "tusaş", "tsk", "nato", "baykar", "aselsan", "uçağı", "savaş uçağı"]):
+    elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_tum) for w in [
+        "savunma", "siha", "iha", "tiha", "tusaş", "tsk", "nato", "baykar",
+        "bayraktar", "akıncı", "kızılelma", "kaan", "aselsan", "roketsan",
+        "havelsan", "altay", "hisar", "tayfun", "füze", "seyir füzesi",
+        "uçağı", "savaş uçağı",
+    ]):
         kicker = "● SAVUNMA SANAYİİ"
     elif any(re.search(r"\b" + re.escape(w) + r"\b", metin_ogrenci) for w in ["öğrenci", "öğrenciler", "yurt", "yurtlar", "ösym", "dgs", "yks", "kyk", "burs", "burslar", "üniversite", "sınav"]):
         kicker = "● ÖĞRENCİLERİN DİKKATİNE"

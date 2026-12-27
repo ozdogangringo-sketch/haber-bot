@@ -222,6 +222,10 @@ def tipografi_temizle(metin: str) -> str:
     # 3. Türk Lirası simgesi: '7,76 TL' -> '7,76 ₺', '90 TL'yi' -> '90 ₺'yi'
     metin = re.sub(r"(\d+(?:,\d+)?)\s*TL\b", r"\1 ₺", metin)
 
+    # 3.5. İki nokta sonrası eksik boşluk: "duyurdu:'Yarısı" -> "duyurdu: 'Yarısı"
+    # Yalnızca harf + ':' + büyük harf/tırnak eşleşir; URL (https://, mailto:a) ve saat (10:20) etkilenmez.
+    metin = re.sub(r"([A-Za-zÇĞİÖŞÜçğıöşü]):([A-ZÇĞİÖŞÜ'\"“])", r"\1: \2", metin)
+
     # 4. Kapanmamış markdown kalıpları: '**95-96 *' -> '**95-96**'
     # ⚠️ `(?<!\w)` SANSÜR YILDIZI İÇİN — aşağıdaki uzun nota bak.
     # Onsuz "**2.544** askeri öl*m" ifadesinde kapanış `**`i ile sansür

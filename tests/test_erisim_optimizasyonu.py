@@ -788,6 +788,29 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             places=2,
         )
 
+    def test_savunma_kicker_ve_iki_nokta_boslugu(self):
+        """Bayraktar/AKINCI/füze SAVUNMA SANAYİİ kicker'ı alır; ':' sonrası eksik boşluk düzelir."""
+        from src import filtre, hook_motoru
+
+        hk = hook_motoru.hook_olustur(
+            {
+                "kategori": "teknoloji",
+                "onem_puani": 8,
+                "ig_baslik": "Bayraktar AKINCI ŞAHİN-SOM-B1 seyir füzesiyle hedefi vurdu",
+                "slayt_ozet": "Test atışı Konya Karapınar sahasında tamamlandı.",
+                "kanca": "MENZİL DIŞINDAN HASSAS VURUŞ",
+            },
+            ayarlar=AYARLAR,
+        )
+        self.assertIsNotNone(hk)
+        self.assertEqual(hk.get("kicker"), "● SAVUNMA SANAYİİ")
+
+        self.assertEqual(
+            filtre.tipografi_temizle("Erdoğan duyurdu:'Yarısı Bizden' başladı"),
+            "Erdoğan duyurdu: 'Yarısı Bizden' başladı",
+        )
+        self.assertEqual(filtre.tipografi_temizle("Saat 10:20 https://ornek.com mailto:a@b"), "Saat 10:20 https://ornek.com mailto:a@b")
+
 
 if __name__ == "__main__":
     unittest.main()
