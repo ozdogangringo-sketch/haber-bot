@@ -1355,8 +1355,11 @@ seslendirme:
   # Kapaktaki 2-5 kelimelik merak kancası ("kanca") yalnızca görselde kalır; sesli okunmaz.
   kanca_okunsun: false
   tur_kipi: "basliklar"
-  # Son slaytta kısa ve vurucu kapanış çağrısı (~1 sn). "Beğenin" bilerek yok.
-  kapanis_cagrisi: "Takipte kalın."
+  # Sesli kapanış çağrısı kapatıldı (27 Ara 2026, kullanıcı kararı):
+  # Tek sayfa Reels/Shorts sonunda ~1 sn "Takipte kalın." kuyruğunu kaldırıp
+  # videoyu doğrudan haberin sonunda bitirir (döngü / tamamlama oranına destek).
+  # Tekrar açmak için "Takipte kalın." yazmak yeterli.
+  kapanis_cagrisi: ""
   # Haber kategorisi / heyecan / ritme göre dinamik fon müziği eşlemesi
   # (5 Ara 2026, kullanıcı ses bankası seçimi — Seçenek 10 hariç).
   muzik_haritasi:

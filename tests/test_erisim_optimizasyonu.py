@@ -402,7 +402,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         self.assertTrue(AYARLAR["genel"]["oto_havuz_yedek_aktif"])
         self.assertEqual(AYARLAR["genel"]["oto_havuz_yedek_saat"], 4)
         self.assertEqual(AYARLAR["seslendirme"]["ayarlar"]["speed"], 1.26)
-        self.assertEqual(AYARLAR["seslendirme"]["kapanis_cagrisi"], "Takipte kalın.")
+        self.assertEqual(AYARLAR["seslendirme"]["kapanis_cagrisi"], "")
         self.assertEqual(ses.ANLATIM_ONCESI_SN, 0.15)
         self.assertEqual(ses.ANLATIM_SONRASI_SN, 0.3)
         self.assertEqual(ses.CAGRI_ARASI_SN, 0.2)

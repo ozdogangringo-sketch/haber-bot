@@ -73,10 +73,10 @@ class TestNeOkunur(unittest.TestCase):
     def test_ozet_basligi_tekrarlarsa_bir_kez(self):
         self.assertEqual(ses.slayt_metinleri([_haber(1, slayt_ozet="Başlık 1")], AYARLAR, 1), ["Başlık 1."])
 
-    def test_kapanis_cagrisi_begenin_yok(self):
-        cagri = ses.kapanis_cagrisi(AYARLAR)
-        self.assertIn("takipte kalın", cagri.lower())
-        self.assertNotIn("beğen", cagri.lower())
+    def test_kapanis_cagrisi_kapali(self):
+        self.assertIsNone(ses.kapanis_cagrisi(AYARLAR))
+        ozel = {"seslendirme": {"kapanis_cagrisi": "Takipte kalın."}}
+        self.assertEqual(ses.kapanis_cagrisi(ozel), "Takipte kalın.")
 
 
 class TestSesSecimi(unittest.TestCase):
@@ -192,6 +192,9 @@ class TestZamanlama(unittest.TestCase):
         cagri = Path("/tmp/cagri.mp3")
         varsayilan_sureler = detay_sureleri or [4.2, 3.1, 3.1]
         h_listesi = haberler or [_haber(1), _haber(2), _haber(3)]
+        ayar = _ayar(tur_kipi=kip)
+        if hasattr(self, "_kapanis_zorla") and self._kapanis_zorla is not None:
+            ayar = {**ayar, "seslendirme": {**ayar["seslendirme"], "kapanis_cagrisi": self._kapanis_zorla}}
         with patch.object(ses, "metin_seslendir", side_effect=tts), \
              patch.object(ses, "_onbellekli_seslendir", return_value=cagri), \
              patch.object(ses, "ses_suresi_ogren", side_effect=lambda y: 3.0 if y == cagri else (9.0 if str(y).endswith("0.mp3") else 2.0)), \
@@ -201,11 +204,13 @@ class TestZamanlama(unittest.TestCase):
              patch.object(ses, "sesli_video_hazirla", side_effect=lambda v, k, m, a=None, **kw: yakalanan.update(konusma=k, muzik=m) or Path("/tmp/reels_x_sesli.mp4")):
             sonuc = {}
             ses.anlatimli_video_uret(["a.jpg", "b.jpg", "c.jpg"], h_listesi,
-                                     _ayar(tur_kipi=kip), muzik=True, sonuc=sonuc)
+                                     ayar, muzik=True, sonuc=sonuc)
+        self._kapanis_zorla = None
         yakalanan["sonuc"] = sonuc
         return yakalanan, cagri
 
     def test_kapak_ses_ve_cagri_birinci_slaytta_detay_hizli(self):
+        self._kapanis_zorla = "Takipte kalın."
         y, cagri = self._uret(haberler=[_haber(1, detay_metni="Bir.\n\nİki.")])
         beklenen_kapak = round(
             ses.ANLATIM_ONCESI_SN + 9.0 + ses.CAGRI_ARASI_SN + 3.0 + ses.ANLATIM_SONRASI_SN + ses.GECIS_SN,
@@ -223,14 +228,14 @@ class TestZamanlama(unittest.TestCase):
         self.assertTrue(y["sonuc"]["anlatim"])
 
     def test_tek_haber_varsayilan_ayarla_yalniz_birinci_slayt_sesli(self):
-        """Gerçek config.yaml (tur_kipi=basliklar, detay_okunsun=false) tek haberde kapak+çağrı 1. slaytta."""
-        y, cagri = self._uret(kip=AYARLAR["seslendirme"]["tur_kipi"],
-                              haberler=[_haber(1, detay_metni="Detay 1.\n\nDetay 2.")])
-        self.assertEqual(len(y["parcalar"]), 2)
-        self.assertEqual(y["parcalar"][1][0], cagri)
+        """Gerçek config.yaml (kapanis_cagrisi kapalı, detay_okunsun=false) tek haberde yalnızca kapak okur."""
+        y, _ = self._uret(kip=AYARLAR["seslendirme"]["tur_kipi"],
+                          haberler=[_haber(1, detay_metni="Detay 1.\n\nDetay 2.")])
+        self.assertEqual(len(y["parcalar"]), 1)
         self.assertEqual(y["sureler"][1:], [3.1, 3.1])
 
     def test_basliklar_kipinde_her_ses_kendi_slaytinda_ve_cagri_sonda(self):
+        self._kapanis_zorla = "Takipte kalın."
         y, cagri = self._uret(kip="basliklar")
         baslangiclar = [p[1] for p in y["parcalar"][:3]]
         self.assertEqual(baslangiclar, [ses.ANLATIM_ONCESI_SN + sum(y["sureler"][:i]) for i in range(3)])
