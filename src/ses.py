@@ -321,15 +321,231 @@ def _hizlandir_atempo(ses_yolu: Path, hiz: float) -> None:
         gecici.unlink(missing_ok=True)
 
 
+def _elevenlabs_aktif_mi(ayarlar: Optional[Dict[str, Any]]) -> bool:
+    motor = str(_ayar(ayarlar, "motor", "") or "").strip().lower()
+    if motor == "gemini":
+        return False
+    el_flag = _ayar(ayarlar, "elevenlabs_aktif", None)
+    if el_flag is not None:
+        return bool(el_flag)
+    return True
+
+
+_VARSAYILAN_GEMINI_SES_HARITASI: Dict[str, Dict[str, str]] = {
+    "kriz": {
+        "ses": "Orus",
+        "stil": "urgent, serious Turkish breaking news anchor, authoritative, crisp articulation",
+    },
+    "ekonomi": {
+        "ses": "Charon",
+        "stil": "measured, sharp, analytical Turkish financial news anchor, clear steady pace",
+    },
+    "dunya": {
+        "ses": "Orus",
+        "stil": "serious, composed Turkish international news anchor, authoritative diction",
+    },
+    "spor": {
+        "ses": "Fenrir",
+        "stil": "energetic, dynamic Turkish sports news anchor, lively pace, exciting inflection",
+    },
+    "teknoloji": {
+        "ses": "Sadaltager",
+        "stil": "knowledgeable, crisp, modern Turkish technology journalist, clear diction",
+    },
+    "bilim": {
+        "ses": "Sadaltager",
+        "stil": "clear, curious, authoritative Turkish science news presenter",
+    },
+    "kultur": {
+        "ses": "Sulafat",
+        "stil": "warm, polished Turkish culture and lifestyle presenter, pleasant cadence",
+    },
+    "yasam": {
+        "ses": "Kore",
+        "stil": "confident, warm, crystal-clear Turkish female TV news anchor",
+    },
+    "varsayilan": {
+        "ses": "Charon",
+        "stil": "serious, authoritative Turkish news anchor, crisp Istanbul diction, steady pace",
+    },
+}
+
+
+def gemini_ses_sec(
+    haber: Any = None, ayarlar: Optional[Dict[str, Any]] = None
+) -> tuple[str, str]:
+    """Haber kategorisi/duygusuna göre (gemini_ses_adi, speech_metadata_style) döner."""
+    kategori = ""
+    baslik = ""
+    ozet = ""
+    onem = 0
+    if haber is not None:
+        h = dict(haber) if hasattr(haber, "keys") else (haber if isinstance(haber, dict) else {})
+        kategori = str(h.get("kategori") or "").strip().lower()
+        baslik = str(h.get("ig_baslik") or h.get("baslik_orj") or "")
+        ozet = str(h.get("slayt_ozet") or "")
+        try:
+            onem = int(h.get("onem_puani") or 0)
+        except (TypeError, ValueError):
+            onem = 0
+
+    metin = f"{baslik} {ozet}"
+    anahtar = "varsayilan"
+    if _kalip_var_mi(metin, _KRIZ_KELIMELERI) or onem >= 9:
+        anahtar = "kriz"
+    elif kategori in _VARSAYILAN_GEMINI_SES_HARITASI:
+        anahtar = kategori
+
+    g_cfg = _ayar(ayarlar, "gemini_tts", {}) or {}
+    harita = g_cfg.get("ses_haritasi") if isinstance(g_cfg, dict) else {}
+    secim = harita.get(anahtar) if isinstance(harita, dict) else None
+    if not isinstance(secim, dict):
+        secim = _VARSAYILAN_GEMINI_SES_HARITASI.get(anahtar, _VARSAYILAN_GEMINI_SES_HARITASI["varsayilan"])
+    vars_ses = str((g_cfg.get("varsayilan_ses") if isinstance(g_cfg, dict) else None) or "Charon")
+    vars_stil = str(
+        (g_cfg.get("varsayilan_stil") if isinstance(g_cfg, dict) else None)
+        or _VARSAYILAN_GEMINI_SES_HARITASI["varsayilan"]["stil"]
+    )
+    return str(secim.get("ses") or vars_ses), str(secim.get("stil") or vars_stil)
+
+
+def _wav_mp3_yap(wav_yolu: Path, mp3_yolu: Path, hiz: float = 1.0) -> bool:
+    """Gemini WAV çıktısını FFmpeg ile opsiyonel atempo hızlandırarak MP3'e çevirir."""
+    komut = [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-i", str(wav_yolu)]
+    if abs(hiz - 1.0) > 0.01:
+        komut += ["-filter:a", f"atempo={hiz:.2f}"]
+    komut += ["-c:a", "libmp3lame", "-b:a", "128k", str(mp3_yolu)]
+    try:
+        r = subprocess.run(komut, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return r.returncode == 0 and mp3_yolu.exists() and mp3_yolu.stat().st_size > 500
+    except Exception as e:
+        log.warning("WAV->MP3 dönüşümü başarısız: %s", e)
+        return False
+
+
+def gemini_tts_seslendir(
+    metin: str,
+    ayarlar: Optional[Dict[str, Any]] = None,
+    cikti_yolu: Optional[Path] = None,
+    haber: Any = None,
+    baslik: Optional[str] = None,
+    ozet: Optional[str] = None,
+) -> Optional[Path]:
+    """
+    Metni Gemini 3.8 TTS (v1beta/interactions) ile seslendirir.
+    `baslik` + `ozet` ayrı verilirse çok turlu `speech_metadata` ve `<short pause>`
+    ile haber başlığını vurucu, özeti dengeli spiker tonunda okur.
+    """
+    import base64
+
+    key = (os.getenv("GEMINI_API_KEY", "") or "").strip()
+    if not key:
+        log.info("GEMINI_API_KEY yok, Gemini TTS atlanıyor.")
+        return None
+
+    g_cfg = _ayar(ayarlar, "gemini_tts", {}) or {}
+    if not isinstance(g_cfg, dict):
+        g_cfg = {}
+    ses_adi, temel_stil = gemini_ses_sec(haber, ayarlar)
+    ana_model = str(g_cfg.get("model") or "gemini-3.8-flash-tts")
+    yedek_model = str(g_cfg.get("yedek_model") or "gemini-3.8-flash-lite-tts")
+    modeller = list(dict.fromkeys([m for m in (ana_model, yedek_model) if m]))
+    hiz = float(g_cfg.get("hiz") or 1.16)
+
+    def _hazir(s: str) -> str:
+        temiz_s = (s or "").strip()
+        if not temiz_s:
+            return ""
+        return temiz_s
+
+    icerik: List[Dict[str, Any]] = []
+    if baslik and ozet and baslik.strip() and ozet.strip():
+        icerik.append({
+            "type": "text",
+            "text": _hazir(baslik),
+            "annotations": [{
+                "type": "speech_metadata",
+                "style": f"{temel_stil}, punchy opening news lead",
+            }],
+        })
+        icerik.append({
+            "type": "text",
+            "text": f"<short pause> {_hazir(ozet)}",
+            "annotations": [{
+                "type": "speech_metadata",
+                "style": f"{temel_stil}, measured follow-up delivery",
+            }],
+        })
+    else:
+        icerik.append({
+            "type": "text",
+            "text": _hazir(metin),
+            "annotations": [{"type": "speech_metadata", "style": temel_stil}],
+        })
+
+    if not any(p["text"] for p in icerik):
+        return None
+
+    hedef = Path(cikti_yolu or CIKTI / f"ses_gemini_{os.getpid()}_{int(time.time() * 1000)}.mp3")
+    hedef.parent.mkdir(parents=True, exist_ok=True)
+    wav_gecici = hedef.with_suffix(".wav")
+    url = "https://generativelanguage.googleapis.com/v1beta/interactions"
+    headers = {"x-goog-api-key": key, "Content-Type": "application/json"}
+
+    for model_id in modeller:
+        payload = {
+            "model": model_id,
+            "input": [{"type": "user_input", "content": icerik}],
+            "response_format": {"type": "audio"},
+            "generation_config": {"speech_config": [{"voice": ses_adi}]},
+        }
+        for deneme in range(1, 3):
+            try:
+                r = requests.post(url, headers=headers, json=payload, timeout=60)
+                if r.status_code == 200:
+                    b64 = None
+                    for st in (r.json() or {}).get("steps", []):
+                        if st.get("type") == "model_output":
+                            for c in st.get("content", []):
+                                if c.get("type") == "audio" and c.get("data"):
+                                    b64 = c["data"]
+                    if b64:
+                        wav_gecici.write_bytes(base64.b64decode(b64))
+                        ok = _wav_mp3_yap(wav_gecici, hedef, hiz=hiz)
+                        wav_gecici.unlink(missing_ok=True)
+                        if ok:
+                            log.info(
+                                "Gemini TTS başarılı: %s (model=%s, ses=%s, boyut=%d B)",
+                                hedef.name, model_id, ses_adi, hedef.stat().st_size,
+                            )
+                            return hedef
+                log.warning("Gemini TTS hatası (%s deneme %d/2) [%s]: %s", model_id, deneme, r.status_code, r.text[:140])
+                if r.status_code in (401, 403):
+                    return None
+                if r.status_code == 429:
+                    break  # kota: hemen yedek modele geç
+            except Exception as e:
+                log.warning("Gemini TTS isteği başarısız (%s deneme %d/2): %s", model_id, deneme, e)
+            if deneme < 2:
+                time.sleep(1.5)
+    wav_gecici.unlink(missing_ok=True)
+    return None
+
+
 def metin_seslendir(
     metin: str,
     ayarlar: Optional[Dict[str, Any]] = None,
     cikti_yolu: Optional[Path] = None,
     ton_etiketi: Optional[str] = None,
+    haber: Any = None,
+    baslik: Optional[str] = None,
+    ozet: Optional[str] = None,
 ) -> Optional[Path]:
     """
-    Metni öncelikle ElevenLabs (eleven_v4 + Audio Tags + 1.22x atempo) ile seslendirir;
-    kota/yetki hatası durumunda etiketsiz saf metinle Fish Audio S2.1 fallback motoruna geçer.
+    Metni aktif motora göre seslendirir:
+      - Varsayılan (`motor: "gemini"` / `elevenlabs_aktif: false`): Gemini 3.8 Flash TTS
+        (→ Flash-Lite TTS → Fish Audio yedeği).
+      - ElevenLabs aktifse (`elevenlabs_aktif: true`): ElevenLabs → Fish Audio.
     """
     global SON_KULLANILAN_MOTOR
     import re as _re
@@ -344,11 +560,32 @@ def metin_seslendir(
     # Okunuş (kalıcı DB sözlüğü destekli), sonra tek harfin tırnağı ve özel isim kesme kaynaştırması ("Aksoy'un" -> "Aksoyun")
     from . import db
     onbellek = db.telaffuz_onbellek_al()
-    temiz = okunus.tek_harfleri_belirginlestir(
-        okunus.okunusa_cevir(ham_metin, ek_sozluk=onbellek or None)
-    )
-    temiz = okunus.ses_icin_kesme_kaynat(temiz)
+
+    def _temizle_okunus(s: str) -> str:
+        t = okunus.tek_harfleri_belirginlestir(
+            okunus.okunusa_cevir(s, ek_sozluk=onbellek or None)
+        )
+        return okunus.ses_icin_kesme_kaynat(t)
+
+    temiz = _temizle_okunus(ham_metin)
     if not temiz:
+        return None
+
+    # --- 1) Gemini 3.8 Flash TTS (ana motor; ElevenLabs geçici pasif) ---
+    if not _elevenlabs_aktif_mi(ayarlar):
+        t_baslik = _temizle_okunus(baslik) if baslik else None
+        t_ozet = _temizle_okunus(ozet) if ozet else None
+        g_yol = gemini_tts_seslendir(
+            temiz, ayarlar, cikti_yolu=cikti_yolu,
+            haber=haber, baslik=t_baslik, ozet=t_ozet,
+        )
+        if g_yol:
+            SON_KULLANILAN_MOTOR = "Gemini TTS"
+            return g_yol
+        fish_yol = fish_audio_seslendir(temiz, ayarlar, cikti_yolu=cikti_yolu)
+        if fish_yol:
+            SON_KULLANILAN_MOTOR = "Fish Audio"
+            return fish_yol
         return None
 
     anahtar = os.getenv("ELEVENLABS_API_KEY", "").strip()
@@ -634,7 +871,25 @@ def anlatimli_video_uret(dikey_gorseller: List[Path | str], haberler: List[Any],
                 onbellek = db.telaffuz_onbellek_al()
                 sozluk = okunus.haber_telaffuz_sozlugu(ilgili_haber, ek_onbellek=onbellek)
                 metin_hazir = okunus.sozluk_uygula(metin, sozluk) if sozluk else metin
-                sesler.append(metin_seslendir(f"{etiket} {metin_hazir}", ayarlar))
+                # Gemini 3.8 TTS çok turlu vurgu için tek haber kapağında başlık & özeti ayrı ilet
+                b_parca = o_parca = None
+                if i == 0 and ilgili_haber is not None and not _elevenlabs_aktif_mi(ayarlar) and (
+                    len(haberler) == 1 or _ayar(ayarlar, "tur_kipi", "basliklar") != "basliklar"
+                ):
+                    ham_b = _slayt_metni(ilgili_haber, "ig_baslik", ayarlar)
+                    ham_o = _slayt_metni(ilgili_haber, "slayt_ozet", ayarlar)
+                    if ham_b and ham_o and ham_o.lower() not in ham_b.lower():
+                        b_parca = okunus.sozluk_uygula(ham_b, sozluk) if sozluk else ham_b
+                        o_parca = okunus.sozluk_uygula(ham_o, sozluk) if sozluk else ham_o
+                if b_parca and o_parca:
+                    sesler.append(metin_seslendir(
+                        f"{etiket} {metin_hazir}", ayarlar,
+                        haber=ilgili_haber, baslik=b_parca, ozet=o_parca,
+                    ))
+                else:
+                    sesler.append(metin_seslendir(
+                        f"{etiket} {metin_hazir}", ayarlar, haber=ilgili_haber
+                    ))
             else:
                 sesler.append(None)
         except Exception as e:

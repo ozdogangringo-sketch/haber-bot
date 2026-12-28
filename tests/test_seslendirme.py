@@ -92,11 +92,14 @@ class TestSesSecimi(unittest.TestCase):
         r.status_code, r.content, r.text = kod, icerik, metin
         return r
 
+    def _el_ayar(self):
+        return {**AYARLAR, "seslendirme": {**AYARLAR["seslendirme"], "motor": "elevenlabs", "elevenlabs_aktif": True}}
+
     @patch.dict("os.environ", {"ELEVENLABS_API_KEY": "sahte", "ELEVENLABS_VOICE_ID": "ESKI"})
     @patch("src.ses.requests.post")
     def test_config_sesi_ayarlari_ve_okunus(self, post):
         post.return_value = self._yanit(200)
-        self.assertEqual(ses.metin_seslendir("Hz. Ali 1/5000 ölçekli planı açıkladı.", AYARLAR, self.cikti), self.cikti)
+        self.assertEqual(ses.metin_seslendir("Hz. Ali 1/5000 ölçekli planı açıkladı.", self._el_ayar(), self.cikti), self.cikti)
         self.assertIn(AYARLAR["seslendirme"]["ses_id"], post.call_args[0][0])
         self.assertNotIn("ESKI", post.call_args[0][0])
         self.assertIn("Hazreti Ali beş binde bir ölçekli planı açıkladı.", post.call_args.kwargs["json"]["text"])
@@ -107,14 +110,14 @@ class TestSesSecimi(unittest.TestCase):
     @patch("src.ses.requests.post")
     def test_ses_kalkinca_yedege_kota_bitince_hemen_vazgecer(self, post, _):
         post.side_effect = [self._yanit(404, b"", '{"detail":{"status":"voice_not_found"}}'), self._yanit(200)]
-        self.assertEqual(ses.metin_seslendir("Deneme.", AYARLAR, self.cikti), self.cikti)
+        self.assertEqual(ses.metin_seslendir("Deneme.", self._el_ayar(), self.cikti), self.cikti)
         self.assertIn(AYARLAR["seslendirme"]["yedek_ses_id"], post.call_args_list[1][0][0])
         post.reset_mock(side_effect=True)
         post.return_value = self._yanit(402, b"", "quota")
-        self.assertIsNone(ses.metin_seslendir("Deneme.", AYARLAR, self.cikti))
+        self.assertIsNone(ses.metin_seslendir("Deneme.", self._el_ayar(), self.cikti))
         self.assertEqual(post.call_count, 1)
 
-    @patch.dict("os.environ", {"ELEVENLABS_API_KEY": "", "FISH_AUDIO_API_KEY": ""})
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "", "ELEVENLABS_API_KEY": "", "FISH_AUDIO_API_KEY": ""})
     def test_anahtar_yoksa_sessiz(self):
         self.assertIsNone(ses.metin_seslendir("Deneme.", AYARLAR, self.cikti))
 
@@ -127,7 +130,7 @@ class TestSesSecimi(unittest.TestCase):
             self._yanit(401, b"", "payment_required"),
             self._yanit(200, b"f" * 600, ""),
         ]
-        sonuc = ses.metin_seslendir("Deneme metni.", AYARLAR, self.cikti)
+        sonuc = ses.metin_seslendir("Deneme metni.", self._el_ayar(), self.cikti)
         self.assertEqual(sonuc, self.cikti)
         self.assertEqual(ses.son_kullanilan_motor(), "Fish Audio")
         self.assertIn("api.fish.audio", post.call_args_list[1][0][0])
@@ -136,11 +139,43 @@ class TestSesSecimi(unittest.TestCase):
     @patch("src.ses.requests.post")
     def test_ozel_isim_kesme_isareti_kaynastirilir(self, post):
         post.return_value = self._yanit(200)
-        ses.metin_seslendir("Ahmet Aksoy'un kararı Erdoğan'ın masasında.", AYARLAR, self.cikti)
+        ses.metin_seslendir("Ahmet Aksoy'un kararı Erdoğan'ın masasında.", self._el_ayar(), self.cikti)
         gonderilen = post.call_args.kwargs["json"]["text"]
         self.assertIn("Ahmet Aksoyun kararı Erdoğanın masasında.", gonderilen)
         self.assertNotIn("Aksoy'un", gonderilen)
         self.assertNotIn("Erdoğan'ın", gonderilen)
+
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "sahte_gemini", "ELEVENLABS_API_KEY": "kullanilmamali"})
+    @patch("src.ses._wav_mp3_yap", side_effect=lambda w, m, hiz=1.0: m.write_bytes(b"m" * 600) or True)
+    @patch("src.ses.requests.post")
+    def test_gemini_tts_varsayilan_kategori_ve_cok_turlu_es(self, post, _wav):
+        import base64
+        r_ok = MagicMock()
+        r_ok.status_code = 200
+        r_ok.json.return_value = {
+            "steps": [{"type": "model_output", "content": [{"type": "audio", "data": base64.b64encode(b"RIFF" + b"0" * 600).decode()}]}]
+        }
+        post.return_value = r_ok
+        haber = {"kategori": "spor", "ig_baslik": "Derbide son dakika golü", "slayt_ozet": "Maç 2-1 bitti."}
+        sonuc = ses.metin_seslendir(
+            "Derbide son dakika golü. Maç 2-1 bitti.", AYARLAR, self.cikti,
+            haber=haber, baslik="Derbide son dakika golü", ozet="Maç 2-1 bitti.",
+        )
+        self.assertEqual(sonuc, self.cikti)
+        self.assertEqual(ses.son_kullanilan_motor(), "Gemini TTS")
+        self.assertIn("generativelanguage.googleapis.com/v1beta/interactions", post.call_args[0][0])
+        j = post.call_args.kwargs["json"]
+        self.assertEqual(j["model"], "gemini-3.8-flash-tts")
+        self.assertEqual(j["generation_config"]["speech_config"][0]["voice"], "Fenrir")
+        parcalar = j["input"][0]["content"]
+        self.assertEqual(len(parcalar), 2)
+        self.assertIn("<short pause>", parcalar[1]["text"])
+        self.assertEqual(parcalar[0]["annotations"][0]["type"], "speech_metadata")
+        # Kategori bazlı ses seçimi
+        self.assertEqual(ses.gemini_ses_sec({"kategori": "ekonomi"}, AYARLAR)[0], "Charon")
+        self.assertEqual(ses.gemini_ses_sec({"kategori": "turkiye", "onem_puani": 9}, AYARLAR)[0], "Orus")
+        self.assertEqual(ses.gemini_ses_sec({"kategori": "teknoloji"}, AYARLAR)[0], "Sadaltager")
+        self.assertEqual(ses.gemini_ses_sec({"kategori": "yasam"}, AYARLAR)[0], "Kore")
 
 
 class TestKaristirma(unittest.TestCase):
@@ -179,7 +214,7 @@ class TestZamanlama(unittest.TestCase):
         yakalanan = {}
         sesler = {}
 
-        def tts(metin, ayarlar=None, cikti_yolu=None):
+        def tts(metin, ayarlar=None, cikti_yolu=None, **kw):
             if not anahtar:
                 return None
             sesler[metin] = Path(f"/tmp/{len(sesler)}.mp3")

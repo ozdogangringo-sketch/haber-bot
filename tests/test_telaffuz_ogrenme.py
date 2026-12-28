@@ -161,7 +161,7 @@ def test_anlatimli_video_uret_habere_ozel_sozlugu_korur(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_YOLU", tmp_path / "bos.db")
     yakalanan_metinler = []
 
-    def sahte_tts(metin, ayarlar=None, cikti_yolu=None):
+    def sahte_tts(metin, ayarlar=None, cikti_yolu=None, **kw):
         yakalanan_metinler.append(metin)
         return tmp_path / f"ses_{len(yakalanan_metinler)}.mp3"
 

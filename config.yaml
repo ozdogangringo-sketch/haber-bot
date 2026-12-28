@@ -1323,14 +1323,50 @@ sosyal:
     - tiktok
 
 # ---------------------------------------------------------
-# SESLENDİRME (ElevenLabs) — "🎙️ Sesli Yayınla" (2026-09-26, postedm'den)
+# SESLENDİRME — "🎙️ Sesli Yayınla"
 # ---------------------------------------------------------
-# Düz "✅ Yayınla" eskisi gibi seslendirmesiz. "🎙️ Sesli Yayınla" → fon müzikli /
-# fon müziksiz; seslendirme yalnızca video kanallarına (Reels, TikTok, Shorts,
-# FB Reels) uygulanır. Anahtar GitHub secret'ı: ELEVENLABS_API_KEY. Ses ve ayarlar
-# kullanıcının postedm'de dinleyip seçtikleriyle aynı.
+# 28 Ara 2026: ElevenLabs geçici pasif (`elevenlabs_aktif: false`), ana motor
+# Gemini 3.8 Flash TTS (`GEMINI_API_KEY`, v1beta/interactions).
+# ElevenLabs'a dönmek için `motor: "elevenlabs"` ve `elevenlabs_aktif: true`
+# yapmak yeterli (kod ve ayarlar korundu).
 seslendirme:
-  ses_id: "KAGDtM2gzDrjWlUp2KNe"        # Ana haber spikeri (eleven_v4 doğal Türkçe spiker tonu)
+  motor: "gemini"
+  elevenlabs_aktif: false
+  gemini_tts:
+    model: "gemini-3.8-flash-tts"
+    yedek_model: "gemini-3.8-flash-lite-tts"
+    varsayilan_ses: "Charon"
+    varsayilan_stil: "serious, authoritative Turkish news anchor, crisp Istanbul diction, clear broadcast pace"
+    hiz: 1.16
+    ses_haritasi:
+      kriz:
+        ses: "Orus"
+        stil: "urgent, serious Turkish breaking news anchor, authoritative, crisp articulation, heightened tension"
+      ekonomi:
+        ses: "Charon"
+        stil: "measured, sharp, analytical Turkish financial news anchor, clear steady broadcast pace"
+      dunya:
+        ses: "Orus"
+        stil: "serious, composed Turkish international news anchor, authoritative diction"
+      spor:
+        ses: "Fenrir"
+        stil: "energetic, dynamic Turkish sports news anchor, lively pace, exciting inflection"
+      teknoloji:
+        ses: "Sadaltager"
+        stil: "knowledgeable, crisp, modern Turkish technology journalist, clear diction"
+      bilim:
+        ses: "Sadaltager"
+        stil: "clear, curious, authoritative Turkish science news presenter"
+      kultur:
+        ses: "Sulafat"
+        stil: "warm, polished Turkish culture and lifestyle presenter, pleasant cadence"
+      yasam:
+        ses: "Kore"
+        stil: "confident, warm, crystal-clear Turkish female TV news anchor"
+      varsayilan:
+        ses: "Charon"
+        stil: "serious, authoritative Turkish news anchor, crisp Istanbul diction, steady broadcast pace"
+  ses_id: "KAGDtM2gzDrjWlUp2KNe"        # ElevenLabs ana spiker (pasif, geri dönüş için korundu)
   yedek_ses_id: "KediIz7pebzt5TaDHiiZ"  # Alex — derin bariton anlatıcı (1. yedek ses)
   fish_voice_id: "a6d624c6b8de45d2b89eb0da9a691872"  # Mazlum Kiper — tok Türkçe spiker (Fish Audio S2.1 yedek motoru)
   model: "eleven_v4"
