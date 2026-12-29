@@ -334,19 +334,19 @@ def _elevenlabs_aktif_mi(ayarlar: Optional[Dict[str, Any]]) -> bool:
 _VARSAYILAN_GEMINI_SES_HARITASI: Dict[str, Dict[str, str]] = {
     "kriz": {
         "ses": "Orus",
-        "stil": "urgent, serious Turkish breaking news anchor, authoritative, crisp articulation",
-    },
-    "ekonomi": {
-        "ses": "Charon",
-        "stil": "measured, sharp, analytical Turkish financial news anchor, clear steady pace",
+        "stil": "urgent, serious Turkish breaking news anchor, heightened tension, crisp articulation, punchy emphasis",
     },
     "dunya": {
         "ses": "Orus",
-        "stil": "serious, composed Turkish international news anchor, authoritative diction",
+        "stil": "serious, composed Turkish international news anchor, crisp articulation, steady broadcast cadence",
     },
     "spor": {
-        "ses": "Fenrir",
-        "stil": "energetic, dynamic Turkish sports news anchor, lively pace, exciting inflection",
+        "ses": "Orus",
+        "stil": "energetic, confident, deep-voiced Turkish sports anchor, crisp articulation, upbeat broadcast pace",
+    },
+    "ekonomi": {
+        "ses": "Charon",
+        "stil": "measured, sharp, analytical Turkish financial news anchor, clear steady broadcast pace",
     },
     "teknoloji": {
         "ses": "Sadaltager",
@@ -356,17 +356,17 @@ _VARSAYILAN_GEMINI_SES_HARITASI: Dict[str, Dict[str, str]] = {
         "ses": "Sadaltager",
         "stil": "clear, curious, authoritative Turkish science news presenter",
     },
-    "kultur": {
-        "ses": "Sulafat",
-        "stil": "warm, polished Turkish culture and lifestyle presenter, pleasant cadence",
-    },
     "yasam": {
         "ses": "Kore",
         "stil": "confident, warm, crystal-clear Turkish female TV news anchor",
     },
+    "kultur": {
+        "ses": "tr-tr-storyteller-1",
+        "stil": "warm, polished Turkish culture storyteller from Istanbul, crisp clear broadcast pace",
+    },
     "varsayilan": {
-        "ses": "Charon",
-        "stil": "serious, authoritative Turkish news anchor, crisp Istanbul diction, steady pace",
+        "ses": "Orus",
+        "stil": "serious, authoritative Turkish news anchor, heightened clarity, crisp articulation, punchy emphasis",
     },
 }
 
@@ -401,7 +401,7 @@ def gemini_ses_sec(
     secim = harita.get(anahtar) if isinstance(harita, dict) else None
     if not isinstance(secim, dict):
         secim = _VARSAYILAN_GEMINI_SES_HARITASI.get(anahtar, _VARSAYILAN_GEMINI_SES_HARITASI["varsayilan"])
-    vars_ses = str((g_cfg.get("varsayilan_ses") if isinstance(g_cfg, dict) else None) or "Charon")
+    vars_ses = str((g_cfg.get("varsayilan_ses") if isinstance(g_cfg, dict) else None) or "Orus")
     vars_stil = str(
         (g_cfg.get("varsayilan_stil") if isinstance(g_cfg, dict) else None)
         or _VARSAYILAN_GEMINI_SES_HARITASI["varsayilan"]["stil"]
@@ -450,22 +450,25 @@ def gemini_tts_seslendir(
     ana_model = str(g_cfg.get("model") or "gemini-3.8-flash-tts")
     yedek_model = str(g_cfg.get("yedek_model") or "gemini-3.8-flash-lite-tts")
     modeller = list(dict.fromkeys([m for m in (ana_model, yedek_model) if m]))
-    hiz = float(g_cfg.get("hiz") or 1.16)
+    hiz = float(g_cfg.get("hiz") or 1.10)
 
-    def _hazir(s: str) -> str:
+    def _hazir(s: str, es_ekle: bool = False) -> str:
         temiz_s = (s or "").strip()
         if not temiz_s:
             return ""
+        # Demo #7 tarzı: başlıktaki ':' duraksamalarını doğal nefes/es olarak ver
+        if es_ekle and ": " in temiz_s:
+            temiz_s = temiz_s.replace(": ", "... <short pause> ", 1)
         return temiz_s
 
     icerik: List[Dict[str, Any]] = []
     if baslik and ozet and baslik.strip() and ozet.strip():
         icerik.append({
             "type": "text",
-            "text": _hazir(baslik),
+            "text": _hazir(baslik, es_ekle=True),
             "annotations": [{
                 "type": "speech_metadata",
-                "style": f"{temel_stil}, punchy opening news lead",
+                "style": f"{temel_stil}, heightened tension, punchy opening news lead",
             }],
         })
         icerik.append({
@@ -473,13 +476,13 @@ def gemini_tts_seslendir(
             "text": f"<short pause> {_hazir(ozet)}",
             "annotations": [{
                 "type": "speech_metadata",
-                "style": f"{temel_stil}, measured follow-up delivery",
+                "style": "measured, grave, crisp Turkish evening news anchor, clear steady broadcast cadence",
             }],
         })
     else:
         icerik.append({
             "type": "text",
-            "text": _hazir(metin),
+            "text": _hazir(metin, es_ekle=True),
             "annotations": [{"type": "speech_metadata", "style": temel_stil}],
         })
 

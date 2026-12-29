@@ -166,16 +166,17 @@ class TestSesSecimi(unittest.TestCase):
         self.assertIn("generativelanguage.googleapis.com/v1beta/interactions", post.call_args[0][0])
         j = post.call_args.kwargs["json"]
         self.assertEqual(j["model"], "gemini-3.8-flash-tts")
-        self.assertEqual(j["generation_config"]["speech_config"][0]["voice"], "Fenrir")
+        self.assertEqual(j["generation_config"]["speech_config"][0]["voice"], "Orus")
         parcalar = j["input"][0]["content"]
         self.assertEqual(len(parcalar), 2)
         self.assertIn("<short pause>", parcalar[1]["text"])
         self.assertEqual(parcalar[0]["annotations"][0]["type"], "speech_metadata")
-        # Kategori bazlı ses seçimi
+        # Kategori bazlı ses seçimi (29 Ara 2026: Orus ana ses; Fenrir/Algenib çıkarıldı)
         self.assertEqual(ses.gemini_ses_sec({"kategori": "ekonomi"}, AYARLAR)[0], "Charon")
         self.assertEqual(ses.gemini_ses_sec({"kategori": "turkiye", "onem_puani": 9}, AYARLAR)[0], "Orus")
         self.assertEqual(ses.gemini_ses_sec({"kategori": "teknoloji"}, AYARLAR)[0], "Sadaltager")
         self.assertEqual(ses.gemini_ses_sec({"kategori": "yasam"}, AYARLAR)[0], "Kore")
+        self.assertEqual(ses.gemini_ses_sec({"kategori": "kultur"}, AYARLAR)[0], "tr-tr-storyteller-1")
 
 
 class TestKaristirma(unittest.TestCase):

@@ -1335,37 +1335,38 @@ seslendirme:
   gemini_tts:
     model: "gemini-3.8-flash-tts"
     yedek_model: "gemini-3.8-flash-lite-tts"
-    varsayilan_ses: "Charon"
-    varsayilan_stil: "serious, authoritative Turkish news anchor, crisp Istanbul diction, clear broadcast pace"
-    hiz: 1.16
+    varsayilan_ses: "Orus"
+    varsayilan_stil: "serious, authoritative Turkish news anchor, crisp articulation, steady broadcast cadence"
+    hiz: 1.10
+    # 29 Ara 2026 kullanıcı seçimi (demo #7 Orus ana ses; Algenib yavaş, Fenrir ince olduğu için çıkarıldı)
     ses_haritasi:
       kriz:
         ses: "Orus"
-        stil: "urgent, serious Turkish breaking news anchor, authoritative, crisp articulation, heightened tension"
+        stil: "urgent, serious Turkish breaking news anchor, heightened tension, crisp articulation, punchy emphasis"
+      dunya:
+        ses: "Orus"
+        stil: "serious, composed Turkish international news anchor, crisp articulation, steady broadcast cadence"
+      spor:
+        ses: "Orus"
+        stil: "energetic, confident, deep-voiced Turkish sports anchor, crisp articulation, upbeat broadcast pace"
       ekonomi:
         ses: "Charon"
         stil: "measured, sharp, analytical Turkish financial news anchor, clear steady broadcast pace"
-      dunya:
-        ses: "Orus"
-        stil: "serious, composed Turkish international news anchor, authoritative diction"
-      spor:
-        ses: "Fenrir"
-        stil: "energetic, dynamic Turkish sports news anchor, lively pace, exciting inflection"
       teknoloji:
         ses: "Sadaltager"
         stil: "knowledgeable, crisp, modern Turkish technology journalist, clear diction"
       bilim:
         ses: "Sadaltager"
         stil: "clear, curious, authoritative Turkish science news presenter"
-      kultur:
-        ses: "Sulafat"
-        stil: "warm, polished Turkish culture and lifestyle presenter, pleasant cadence"
       yasam:
         ses: "Kore"
         stil: "confident, warm, crystal-clear Turkish female TV news anchor"
+      kultur:
+        ses: "tr-tr-storyteller-1"
+        stil: "warm, polished Turkish culture storyteller from Istanbul, crisp clear broadcast pace"
       varsayilan:
-        ses: "Charon"
-        stil: "serious, authoritative Turkish news anchor, crisp Istanbul diction, steady broadcast pace"
+        ses: "Orus"
+        stil: "serious, authoritative Turkish news anchor, heightened clarity, crisp articulation, punchy emphasis"
   ses_id: "KAGDtM2gzDrjWlUp2KNe"        # ElevenLabs ana spiker (pasif, geri dönüş için korundu)
   yedek_ses_id: "KediIz7pebzt5TaDHiiZ"  # Alex — derin bariton anlatıcı (1. yedek ses)
   fish_voice_id: "a6d624c6b8de45d2b89eb0da9a691872"  # Mazlum Kiper — tok Türkçe spiker (Fish Audio S2.1 yedek motoru)
