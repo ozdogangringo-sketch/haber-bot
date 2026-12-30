@@ -105,6 +105,21 @@ CEVAP_SEMASI = {
         "onem_puani": {"type": "integer"},
         # Slaytta başlığın altına basılan kısa cümle
         "slayt_ozet": {"type": "string"},
+        "kapak_maddeler": {
+            "type": "object",
+            "properties": {
+                "giris": {"type": "string"},
+                "maddeler": {"type": "array", "items": {"type": "string"}},
+                "sonuc": {"type": "string"},
+            },
+            "required": ["giris", "maddeler", "sonuc"],
+            "description": (
+                "Tek sayfa kapak görseline basılacak, o habere özgü 2-4 somut ana detay "
+                "(sabit 'Ne oldu/Neden/Sonuç' etiketleri YOK; her haberde en merak uyandıran "
+                "rakam, tutar, kriter, tarih, hasar/can kaybı veya karar maddeleri). "
+                "Önemli sayıları ve kilit kelimeleri **kalın** yap. Yeterli ayrıntı yoksa maddeler=[]."
+            ),
+        },
         "detay_metni": {"type": "string"},
         # Vurgu öğeleri — yoksa boş string
         "kanca": {"type": "string"},
@@ -178,7 +193,7 @@ CEVAP_SEMASI = {
     },
     "required": [
         "baslik_alternatifleri", "ig_baslik", "ig_caption", "ig_hashtag", "onem_puani",
-        "slayt_ozet", "detay_metni", "kanca", "vurgu_sayi", "vurgu_etiket",
+        "slayt_ozet", "kapak_maddeler", "detay_metni", "kanca", "vurgu_sayi", "vurgu_etiket",
         "alinti", "alinti_sahibi", "gorsel_ozne_tipi", "gorsel_baglam",
         "gorsel_konu", "gorsel_temsili",
         "kategori", "ulke_kodu", "ulke_adi", "neden_onemli",
@@ -237,7 +252,13 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
 - turkiye / dunya: Smart Brevity ilkelerine dayalı, tarafsız, analitik, jeopolitik derinliği olan net dil.
 
 ★ EDİTORYAL ALANLAR VE AÇIKLAMALAR ★
-- slayt_ozet: TEK cümle, en fazla 11 kelime (tek nefeste vurucu okunacak kısalıkta). Başlıkta OLMAYAN ikinci en somut bilgiyi ver (oran, tarih, kim söyledi). Başlığı tekrarlama.
+- slayt_ozet: TEK cümle, en fazla 11 kelime (tek nefeste vurucu okunacak kısalıkta). Başlıkta OLMAYAN ikinci en somut bilgiyi ver (oran, tarih, kim söyledi). Başlığı tekrarlama. (kapak_maddeler boşsa veya ses yedeği için kullanılır.)
+- kapak_maddeler: Tek sayfa kapak görseline basılacak, **O HABERE ÖZGÜ** ana detay bloğu.
+  * ⛔ SABİT ŞABLON YASAK: "Ne oldu:", "Neden:", "Sonuç:", "Detaylar:" gibi kalıp etiketleri KESİNLİKLE YAZMA.
+  * `giris`: Opsiyonel, 3-6 kelimelik doğal bağlam satırı (ör. "Metrekare başına belirlenen tutarlar:", "Mevlana Mahallesi'ndeki yıkımda:", "Yeni düzenlemeye göre:"). Gerekmiyorsa boş string `""`.
+  * `maddeler`: Haberdeki en somut, en bilgilendirici **2 ila 4 madde** (dolgu yapma; 2 net bilgi varsa 2 madde yaz, 4'e zorlama). Her madde tek kısa satır/cümle (en fazla 15 kelime). Rakam/tutar/kriter haberinde kırılım listele (ör. `"Kaloriferli konutlar: **26,81 ₺**"`), olay/kaza haberinde öne çıkan sahne bilgilerini ver (ör. `"Dökülen molozlar **D-100 yan yolundaki** araçlara hasar verdi"`, `"İlk belirlemelere göre **can kaybı yaşanmadı**"`), karar/dava haberinde tarih/kapsam/yaptırım yaz. Kilit veri ve tutarları **kalın** yap.
+  * `sonuc`: Opsiyonel, tek vurucu çıkarım/son durum satırı (en fazla 16 kelime, kategori renkli dikey çentikle öne çıkar ve seslendirmede başlığın ardından okunur). Örnek: `"Buna göre 100 m² kaloriferli bir lojmanın aylık kirası **2.681 ₺** olacak."`, `"Valilik ve savcılık yıkım firması hakkında **soruşturma** başlattı."`. Başlığı veya maddeleri tekrarlama; ek anlam katmıyorsa `""`.
+  * Yeterli somut bilgi yoksa `maddeler: []` bırak.
 - detay_metni: 90-130 kelime, **3 PARAGRAF**, her paragraf 30-43 kelime.
   Paragraflar arasında BOŞ SATIR bırak.
 
@@ -400,7 +421,7 @@ Haber için arka planda 3 farklı stilde başlık üret ve `baslik_alternatifler
         İYİ   "128,1 milyar ₺" / "işlem hacmi"
         İYİ   "12" / "alıkonulan gemi"
 - alinti / alinti_sahibi: Haberde geçen doğrudan söz (en fazla 18 kelime, tırnaksız) ve sahibi. Kaynakta kelimesi kelimesine geçmeli.
-- ig_caption: Görseller artık tek sayfa olduğu için haberin TÜM DETAYLARINI, arka planını, sayılarını, taraflarını ve nedenlerini taşıyan 2-3 FERAH PARAGRAFLIK (90-150 kelime, paragraflar arasında boş satır bırak) eksiksiz bülten açıklaması yaz. İlk cümleyle doğrudan somut etkiye gir; başlıktaki ve slayt özetindeki ifadeyi aynen tekrarlama, okurun konuyu tamamen açıklamadan öğrenebilmesini sağla. Asla markdown yıldız (**) kullanma. Kaynak adı yazma.
+- ig_caption: Görsel tek sayfa ama kapakta `kapak_maddeler` zaten ana detayları veriyor. Bu yüzden açıklamada **başlığı ve kapak maddelerini tekrar etme**; yalnızca görselde OLMAYAN ek arka plan, önceki gelişme, hukuki süreç, istatistik kıyas veya resmi açıklama bağlamını taşıyan 1-2 FERAH PARAGRAFLIK (60-110 kelime, paragraflar arasında boş satır bırak) temiz bülten açıklaması yaz. İlk cümleyle doğrudan yeni bir bilgiye gir. Asla markdown yıldız (**) kullanma. Kaynak adı yazma.
 - ig_hashtag: 5-8 adet konuyla ilgili Türkçe etiket, '#' işareti OLMADAN.
 - gorsel_ozne_tipi: Bu haberin fotoğrafında NE görünmeli? Sırayla dene, İLK tutanı seç:
     "urun"  = Haber somut bir ürün, araç, uçak, gemi veya yapının KENDİSİ hakkında (HÜRJET, iPhone 16, Marmaray, FİLOJET feribotu).
@@ -931,6 +952,9 @@ def _cevabi_coz(veri: dict) -> dict:
     # 3. Habere özel Türkçe telaffuz sözlüğünü doğrula ve sözlük biçimine çevir.
     from src import okunus
     sonuc["telaffuz_sozlugu"] = okunus.sozluk_dogrula(sonuc.get("telaffuz_sozlugu"))
+
+    # 3.5. Tek sayfa kapak maddelerini doğrula (sabit şablon yok; 2-4 somut madde yoksa None).
+    sonuc["kapak_maddeler"] = filtre.kapak_maddeler_coz(sonuc.get("kapak_maddeler"))
 
     # Şema zorlamasına rağmen puanın aralıkta olduğunu doğrula
     puan = sonuc.get("onem_puani")

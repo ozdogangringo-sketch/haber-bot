@@ -26,6 +26,7 @@ NEREDE UYGULANIR:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 
@@ -276,3 +277,53 @@ def markdown_temizle(metin: str) -> str:
     # Kalan tekil çift yıldızları temizle
     metin = metin.replace("**", "")
     return metin.strip()
+
+
+def kapak_maddeler_coz(ham) -> dict | None:
+    """Tek sayfa kapak maddelerini (JSON str veya dict) doğrular ve temizler.
+
+    Sabit 'Ne oldu/Neden/Sonuç' şablonu dayatmaz; yalnızca 2-4 somut madde
+    içeriyorsa ``{"giris": str, "maddeler": list[str], "sonuc": str}`` döner.
+    Yetersiz veya bozuksa ``None`` döner.
+    """
+    if not ham:
+        return None
+    veri = ham
+    if isinstance(veri, str):
+        s = veri.strip()
+        if not s:
+            return None
+        try:
+            veri = json.loads(s)
+        except Exception:
+            return None
+    if not isinstance(veri, dict):
+        return None
+
+    def _temiz(v, limit: int) -> str:
+        if not isinstance(v, str):
+            return ""
+        t = tipografi_temizle(kacislari_coz(v)).strip()
+        t = re.sub(r"\s+", " ", t)
+        if len(t) > limit:
+            t = t[:limit].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+        return t
+
+    giris = _temiz(veri.get("giris"), 80)
+    sonuc = _temiz(veri.get("sonuc"), 140)
+    ham_liste = veri.get("maddeler")
+    if not isinstance(ham_liste, list):
+        return None
+    maddeler = []
+    for item in ham_liste:
+        if not isinstance(item, str):
+            continue
+        m = re.sub(r"^\s*[-–—•*]+\s+", "", item.strip())
+        m = _temiz(m, 140)
+        if m and len(m) >= 6:
+            maddeler.append(m)
+        if len(maddeler) >= 4:
+            break
+    if len(maddeler) < 2:
+        return None
+    return {"giris": giris, "maddeler": maddeler, "sonuc": sonuc}

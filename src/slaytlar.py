@@ -916,7 +916,8 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                  atlanacak: int = 0,
                  haber_gorseli_atla: bool = False,
                  con=None,
-                 gorsel_modu: str = "hepsi") -> tuple[Image.Image, str, str]:
+                 gorsel_modu: str = "hepsi",
+                 derin_kapak: bool = False) -> tuple[Image.Image, str, str]:
     """
     Habere arka plan bulur. (görüntü, katman_adı, atıf_metni) döner.
     `gorsel_modu`: 'hepsi', 'gercek' (basın/kardeş/web), 'stok' (pexels)
@@ -977,7 +978,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     if con is not None:
                         gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                         "pexels",
                         fetch_stock.atif_metni(kayit),
                     )
@@ -1018,7 +1019,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                             log.info("arka plan: gerçek mod — kardeş haber görseli (%s, %dx%d - %s, odak=%s)",
                                      kaynak_ad, foto.width, foto.height, secilen_link, odak_x)
                             return (
-                                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                                 "haber",
                                 f"Foto: {kaynak_ad}",
                             )
@@ -1049,7 +1050,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     _odak_db_kaydet(con, haber)
                     log.info("arka plan: gerçek mod — web editoryal (%s, odak=%s)", atif, odak_x)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                         "web_haber",
                         atif,
                     )
@@ -1073,7 +1074,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                 foto = Image.open(ozel_dosya).convert("RGB")
                 log.info("arka plan: yerel özel basın görseli kullanıldı (#%s)", _alan(haber, "id"))
                 return (
-                    make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                    make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                     "haber",
                     f"Foto: {make_image.kaynak_gosterim_adi(haber['kaynak'], ayarlar)}",
                 )
@@ -1124,7 +1125,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
             if con is not None:
                 gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
             return (
-                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                 "haber",
                 f"Foto: {foto_kaynak}",
             )
@@ -1135,7 +1136,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
             _odak_db_kaydet(con, haber)
             gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
             return (
-                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                 "haber",
                 f"Foto: {foto_kaynak}",
             )
@@ -1207,7 +1208,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     if con is not None:
                         gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                         "commons",
                         fetch_photo.atif_metni(kayit),
                     )
@@ -1239,7 +1240,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     if con is not None:
                         gorsel_kalite.son_kapak_aday_hash_kaydet(con, _alan(haber, "id"), foto)
                     return (
-                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                        make_image.fotograftan_arkaplan(foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                         "pexels",
                         fetch_stock.atif_metni(kayit),
                     )
@@ -1277,7 +1278,7 @@ def arkaplan_sec(haber, ayarlar: dict, zorla_ai: bool = False,
                     log.info("arka plan: internet aramasi (son çare) — %s", atif)
                     return (
                         make_image.fotograftan_arkaplan(
-                            foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin),
+                            foto, genislik, yukseklik, odak_x_yuzde=odak_x, zemin_rengi=zemin, derin_kapak=derin_kapak),
                         "web_haber",
                         atif,
                     )
@@ -1546,10 +1547,16 @@ def son_dakika_uret(haber, ayarlar: dict, con=None,
             "yukseklik": make_image.STORY_YUKSEKLIK,
         },
     }
+    tek_sayfa_on = (
+        bool((ayarlar.get("genel") or {}).get("haber_tek_sayfa", True))
+        if tek_sayfa_zorla is None
+        else bool(tek_sayfa_zorla)
+    )
+    derin_kapak = bool(tek_sayfa_on and filtre.kapak_maddeler_coz(_alan(haber, "kapak_maddeler")))
     ham_arkaplan, katman, atif = arkaplan_sec(
         haber, story_bg_ayarlar, zorla_ai=zorla_ai, atlanacak=atlanacak,
         haber_gorseli_atla=haber_gorseli_atla, con=con,
-        gorsel_modu=gorsel_modu)
+        gorsel_modu=gorsel_modu, derin_kapak=derin_kapak)
 
     veri_karti = None
     v_etiket = _alan(haber, "veri_karti_etiket")

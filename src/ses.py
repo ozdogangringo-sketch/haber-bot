@@ -739,10 +739,23 @@ def slayt_metinleri(haberler: List[Any], ayarlar: Optional[Dict[str, Any]], slay
             metinler[i] = cumle(_slayt_metni(haberler[i], "ig_baslik", ayarlar))
         return metinler
     kanca_acilis = _kanca_varsa_oku(haberler[0], ayarlar) if bool(_ayar(ayarlar, "kanca_okunsun", False)) else ""
+    from . import filtre
+    h0 = haberler[0]
+    km_ham = h0.get("kapak_maddeler") if isinstance(h0, dict) else (
+        h0["kapak_maddeler"] if hasattr(h0, "keys") and "kapak_maddeler" in h0.keys() else None
+    )
+    km = filtre.kapak_maddeler_coz(km_ham)
+    if km and km.get("sonuc"):
+        from . import slaytlar
+        ikinci_parca = filtre.markdown_temizle(
+            slaytlar._metni_filtrele(km["sonuc"], ayarlar or {})
+        )
+    else:
+        ikinci_parca = _slayt_metni(h0, "slayt_ozet", ayarlar)
     metinler[0] = cumle(
         kanca_acilis,
-        _slayt_metni(haberler[0], "ig_baslik", ayarlar),
-        _slayt_metni(haberler[0], "slayt_ozet", ayarlar),
+        _slayt_metni(h0, "ig_baslik", ayarlar),
+        ikinci_parca,
     )
 
     # ⚠️ Tek haberli postta varsayılan olarak YALNIZCA kapak seslendirilir

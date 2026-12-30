@@ -200,7 +200,8 @@ def test_son_dakika_caption_detaylari_tasir_ve_sabotaja_dayanikli():
 
 
 def test_promptlar_detayli_tek_sayfa_aciklama_istiyor():
-    assert "2-3 FERAH PARAGRAFLIK" in generate_text.PROMPT
+    assert "1-2 FERAH PARAGRAFLIK" in generate_text.PROMPT
+    assert "kapak maddelerini tekrar etme" in generate_text.PROMPT
     assert "tek sayfa" in generate_text.PROMPT.lower()
     ozel_kod = (KOK / "src" / "ozel_haber.py").read_text(encoding="utf-8")
     assert "2-3 ferah paragraflık" in ozel_kod

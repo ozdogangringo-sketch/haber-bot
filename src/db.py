@@ -113,6 +113,10 @@ EK_KOLONLAR = {
     # erişim 3010 vs 825 (3.6 kat). Ayrıntı: config.yaml
     # `paylasim_esigi` yorumu.
     "paylasim_puani": "INTEGER",
+    # --- TEK SAYFA KAPAK MADDELERİ (30 Ara 2026) ---
+    # Habere özgü 2-4 somut ana detay (JSON: {"giris", "maddeler", "sonuc"}).
+    # Sabit "Ne oldu/Neden/Sonuç" şablonu yoktur; boş/NULL ise klasik slayt_ozet çizilir.
+    "kapak_maddeler": "TEXT",
     # --- GÖRSEL BRIEF (3 Eyl 2026) ---
     # Görselin hangi kaynaktan aranacağını belirler: kisi/kurum/urun/olay.
     # ⚠️ Ölçüldü: `gorsel_konu` doğru üretiliyordu ama 6 briefin 5'i yine
@@ -489,9 +493,11 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
     if isinstance(etiketler, str):
         etiketler = etiketler.split()
 
-    from . import okunus
+    from . import filtre, okunus
     telaffuz_dict = okunus.sozluk_dogrula(uretilen.get("telaffuz_sozlugu"))
     telaffuz_json = json.dumps(telaffuz_dict, ensure_ascii=False) if telaffuz_dict else None
+    km = filtre.kapak_maddeler_coz(uretilen.get("kapak_maddeler"))
+    km_json = json.dumps(km, ensure_ascii=False) if km else None
 
     con.execute(
         """
@@ -527,6 +533,7 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
                sablon_verisi     = COALESCE(?, sablon_verisi),
                kaynak_celiskisi  = ?,
                telaffuz_sozlugu  = ?,
+               kapak_maddeler    = ?,
                makale_metni      = COALESCE(?, makale_metni),
                durum             = 'metin_hazir',
                hata_mesaji       = NULL
@@ -568,6 +575,7 @@ def metin_kaydet(con, haber_id: int, uretilen: dict, makale_metni: str | None = 
             ),
             (uretilen.get("kaynak_celiskisi") or "").strip() or None,
             telaffuz_json,
+            km_json,
             makale_metni,
             haber_id,
         ),

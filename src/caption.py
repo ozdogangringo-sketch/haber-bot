@@ -314,32 +314,72 @@ def _son_dakika_sinirla(
     return metin[:azami].strip()
 
 
+_TEKRAR_DURAK = {
+    "için", "göre", "olarak", "daha", "sonra", "önce", "kadar", "olan", "oldu",
+    "olacak", "buna", "yeni", "ilgili", "ile", "bir", "bu", "ve", "veya",
+}
+
+
+def _kok_kumesi(metin: str) -> set[str]:
+    temiz = filtre.markdown_temizle(metin or "").replace("İ", "i").replace("I", "ı").lower()
+    kelimeler = re.findall(r"[0-9a-zçğıöşü]+", temiz)
+    kokler: set[str] = set()
+    for k in kelimeler:
+        if k in _TEKRAR_DURAK or (len(k) < 3 and not k.isdigit()):
+            continue
+        kokler.add(k if k.isdigit() else k[:5])
+    return kokler
+
+
+def _kapakla_tekrar_mi(metin: str, kapak_kokleri: set[str], esik: float = 0.72) -> bool:
+    if not metin or not kapak_kokleri:
+        return False
+    p_kokler = _kok_kumesi(metin)
+    if len(p_kokler) < 4:
+        return False
+    ortusme = len(p_kokler & kapak_kokleri) / len(p_kokler)
+    return ortusme >= esik
+
+
 def son_dakika_caption(
     haber, sonuclar: list[dict] | None = None,
     ayarlar: dict | None = None,
 ) -> str:
     """
     Son dakika ve tekil post açıklaması — Taranabilir Mini Bülten Formatı.
-    Tek sayfa modunda kapakta gösterilmeyen tüm detayları açıklamaya taşır.
+    Tek sayfa modunda kapakta `kapak_maddeler` varsa açıklama tekrara düşmeden
+    görselde olmayan ek arka planı taşır; yoksa eski tüm-detay akışı korunur.
     """
     h_dict = dict(haber)
     sonuclar = sonuclar or []
     f = (ayarlar or {}).get("icerik_filtresi", {})
     tek_sayfa = bool(((ayarlar or {}).get("genel") or {}).get("haber_tek_sayfa", True))
     baslik = (h_dict.get("ig_baslik") or h_dict.get("baslik_orj") or "").strip()
+    km = filtre.kapak_maddeler_coz(h_dict.get("kapak_maddeler")) if tek_sayfa else None
+    kapak_metni = ""
+    if km:
+        kapak_metni = " ".join([baslik, km["giris"], *km["maddeler"], km["sonuc"]])
+    kapak_kokleri = _kok_kumesi(kapak_metni) if kapak_metni else set()
+    sonuc_kokleri = _kok_kumesi(km["sonuc"]) if (km and km["sonuc"]) else set()
 
     govde = _caption_govde_temizle(h_dict.get("ig_caption") or "", baslik=baslik)
     detay_temiz = filtre.markdown_temizle(filtre.kacislari_coz((h_dict.get("detay_metni") or "").strip())).strip()
-    if not govde or len(govde) < 60:
+    if not govde or len(govde) < (40 if km else 60):
         if detay_temiz:
             govde = detay_temiz
-        elif h_dict.get("slayt_ozet"):
+        elif h_dict.get("slayt_ozet") and not km:
             govde = (h_dict["slayt_ozet"] or "").strip()
-        elif h_dict.get("ozet_orj"):
+        elif h_dict.get("ozet_orj") and not km:
             govde = (h_dict["ozet_orj"] or "").strip()
-    elif tek_sayfa and detay_temiz and len(detay_temiz) > max(len(govde) + 80, int(len(govde) * 1.25)):
+    elif tek_sayfa and not km and detay_temiz and len(detay_temiz) > max(len(govde) + 80, int(len(govde) * 1.25)):
         # Eski kısa `ig_caption` + kapsamlı `detay_metni` olan kayıtlarda detay metni açıklamaya taşınır.
         govde = detay_temiz
+
+    if km and govde:
+        paragraflar = [p.strip() for p in re.split(r"\n{2,}", govde) if p.strip()]
+        ozgun = [p for p in paragraflar if not _kapakla_tekrar_mi(p, kapak_kokleri)]
+        if ozgun:
+            govde = "\n\n".join(ozgun)
 
     # Doğrulanmış alıntı varsa ve gövdede zaten yer almıyorsa açıklamaya eklenir.
     alinti_satiri = ""
@@ -400,11 +440,20 @@ def son_dakika_caption(
     if alinti_satiri:
         ek_parcalar.append(f"🗣️ {alinti_satiri}")
     if tek_sayfa:
-        if se_temiz:
+        if se_temiz and not _kapakla_tekrar_mi(se_temiz, sonuc_kokleri, esik=0.70):
             ek_parcalar.append(f"💡 {se_temiz}")
-            if no_temiz and no_temiz.lower() != se_temiz.lower() and no_temiz.lower() not in govde.lower():
+            if (
+                no_temiz
+                and no_temiz.lower() != se_temiz.lower()
+                and no_temiz.lower() not in govde.lower()
+                and not _kapakla_tekrar_mi(no_temiz, sonuc_kokleri, esik=0.70)
+            ):
                 ek_parcalar.append(f"🔎 Neden Önemli: {no_temiz}")
-        elif no_temiz and no_temiz.lower() not in govde.lower():
+        elif (
+            no_temiz
+            and no_temiz.lower() not in govde.lower()
+            and not _kapakla_tekrar_mi(no_temiz, sonuc_kokleri, esik=0.70)
+        ):
             ek_parcalar.append(f"💡 {no_temiz}")
         if snv_temiz and snv_temiz.lower() not in govde.lower():
             ek_parcalar.append(f"🗓️ Sırada: {snv_temiz}")
