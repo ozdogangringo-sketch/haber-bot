@@ -269,9 +269,9 @@ genel:
   #   - 2 boş tur sonrası 3. turda çoklu kaynaklı/yüksek çekimli 7 puan devreye girer (6 ve altı asla çıkmaz)
   #   - Gemini 503/timeout kayıplarını telafi etmek için taze 4 saatlik havuz yedeği aktif (bayat 12s yok)
   otomatik_yayin_aktif: true
-  oto_gunluk_azami: 4
-  oto_acil_ek_pay: 1
-  oto_min_aralik_saat: 2.5
+  oto_gunluk_azami: 6
+  oto_acil_ek_pay: 2
+  oto_min_aralik_saat: 1.75
   oto_gece_baslangic_saat: 1.5
   oto_gece_bitis_saat: 8.5
   oto_plan_min_dakika: 18

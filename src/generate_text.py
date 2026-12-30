@@ -1319,8 +1319,11 @@ arkadaşına atar mı?" diye sorar.
   · Örnek: "Tasfiye edilen fonlarda 1 milyon ₺'ye kadar ödemeler Cuma başlıyor" -> 10
 
 7-8 — GÜÇLÜ TIKLANMA, SOHBET & MAGAZİN-GÜNDEM DEĞERİ:
-  · "İnanamadım, arkadaşıma atayım" dedirten şaşırtıcı sokak/fiyat/ceza olayı
-    (örnek: "Palamut 40 ₺'ye indi, kasa ve buz yetmedi", "Yayaya yol vermeyene 185.662 ₺ ceza")
+  · "İnanamadım, arkadaşıma atayım" dedirten şaşırtıcı sokak/fiyat/ceza/absürt olayı
+    (örnek: "Palamut 40 ₺'ye indi, kasa ve buz yetmedi", "Yayaya yol vermeyene 185.662 ₺ ceza",
+    "Esenyurt'ta yanlış bina yıkıldı / D-100'e çöktü", "TYT'de eksi 2,5 netle üniversite kazandı")
+  · Piyasa gerçeğiyle uçurum yaratan kamu kira/tarife/maaş kıyasları
+    (örnek: "2027 kamu lojman kiraları açıklandı: 100 m² 2.681 ₺" -> halkın kendi kirasıyla kıyaslayıp yorum yağdırdığı haber -> 8-9!)
   · Sıcak iç siyaset / AYM / Kabine / İBB / CHP / AK Parti gerilimi
   · Türkiye'yi doğrudan etkileyen sıcak Orta Doğu / savunma gerilimi (İran, İsrail, S-400, F-35)
   · Büyük kitleye hitap eden net kazanım/iade (HGS iadesi, bedelli askerlik tarihi)

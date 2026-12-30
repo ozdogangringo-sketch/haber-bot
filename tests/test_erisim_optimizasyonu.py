@@ -100,22 +100,23 @@ class TestErisimOptimizasyonu(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_gunluk_oto_kota_ve_acil_ek_pay(self):
-        """4 rutin oto-yayın sonrası 8 puan durur; 9+ için +1 acil pay (5. post) çalışır; 6. postta 9+ da durur."""
+        """6 rutin oto-yayın sonrası 8 puan durur; 9+ için +2 acil pay (7.-8. post) çalışır; 9. postta 9+ da durur."""
         con = _db()
         simdi_tr = datetime(2026, 12, 15, 20, 0, tzinfo=TR_TZ)
-        # Bugün TR 09:00, 12:30, 16:00, 16:10 (sonuncusu 3.8 sa önce) 4 tekil haber yayınlanmış olsun
         saatler = [
             datetime(2026, 12, 15, 9, 0, tzinfo=TR_TZ),
-            datetime(2026, 12, 15, 11, 30, tzinfo=TR_TZ),
-            datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ),
-            datetime(2026, 12, 15, 16, 10, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 11, 0, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 13, 0, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 14, 45, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 16, 30, tzinfo=TR_TZ),
+            datetime(2026, 12, 15, 18, 0, tzinfo=TR_TZ),
         ]
         for idx, t_tr in enumerate(saatler, start=1):
             _haber_ekle(
                 con, hid=idx, baslik=f"Bugünün yayınlanmış haberi {idx}", puan=8,
                 durum="yayinlandi", son_dakika_flag=1, gonderim_utc=t_tr.astimezone(timezone.utc),
             )
-        h8 = _haber_ekle(con, hid=101, baslik="Beşinci rutin 8 puanlık ekonomi haberi", puan=8, paylasim=9, kategori="ekonomi")
+        h8 = _haber_ekle(con, hid=101, baslik="Yedinci rutin 8 puanlık ekonomi haberi", puan=8, paylasim=9, kategori="ekonomi")
         h9 = _haber_ekle(con, hid=102, baslik="TBMM kritik paketi olağanüstü oturumda kabul etti", puan=9, paylasim=9, kategori="turkiye")
 
         hemen = []
@@ -135,23 +136,29 @@ class TestErisimOptimizasyonu(unittest.TestCase):
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
              patch.object(son_dakika, "_oto_hemen_yayinla", side_effect=_sahte_hemen), \
              patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append(t["id"]) or (True, "20:30", 8002))):
-            # 4 dolu iken tek başına 8 puan bloklanmalı
+            # 6 dolu iken tek başına 8 puan bloklanmalı
             isaret_8, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {101: 3})
             self.assertEqual(isaret_8, {})
             self.assertEqual(planli, [])
 
-            # 4 dolu iken 9+ acil (+1 pay) geçmeli, 8 hâlâ geçmemeli
+            # 6 dolu iken 9+ acil (7. post) geçmeli, 8 hâlâ geçmemeli
             isaret_9, yayin_9 = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9, h8], {102: 3, 101: 3})
             self.assertTrue(yayin_9)
             self.assertEqual(hemen, [102])
             self.assertIn(102, isaret_9)
             self.assertNotIn(101, isaret_9)
 
-            # Artık 5/5 tavan dolu: ikinci bir 9+ bile oto çıkmamalı
+            # 7/8 dolu: ikinci 9+ acil (8. post) de geçmeli
             h9_ek = _haber_ekle(con, hid=103, baslik="Merkez Bankası acil toplantı kararı aldı", puan=9, paylasim=9)
-            isaret_6, yayin_6 = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9_ek], {103: 4})
-            self.assertFalse(yayin_6)
-            self.assertEqual(isaret_6, {})
+            isaret_8p, yayin_8p = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9_ek], {103: 4})
+            self.assertTrue(yayin_8p)
+            self.assertIn(103, isaret_8p)
+
+            # Artık 8/8 tavan dolu: üçüncü 9+ bile oto çıkmamalı
+            h9_son = _haber_ekle(con, hid=104, baslik="Büyük deprem uyarısı verildi", puan=9, paylasim=9)
+            isaret_9p, yayin_9p = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h9_son], {104: 4})
+            self.assertFalse(yayin_9p)
+            self.assertEqual(isaret_9p, {})
 
     def test_spor_ve_ekonomi_bultenleri_kotayi_ve_araligi_etkilemez(self):
         """Spor otomasyonu ve piyasa bülteni günlük haber kotasını ve 3.5 saat aralığını yememeli."""
@@ -212,13 +219,13 @@ class TestErisimOptimizasyonu(unittest.TestCase):
                 self.assertTrue(18 <= planli[0][1] <= 46)
 
     def test_asgari_3_5_saat_aralik_ve_ayni_turda_yigilma_engeli(self):
-        """Son yayından 2 saat geçtiyse rutin 8 bekler; 4 saat geçince çıkar; 9+ aralığı aşar ama yanına 8 yığmaz."""
+        """Son yayından 1 saat geçtiyse rutin 8 bekler; 2 saat geçince çıkar; 9+ aralığı aşar ama yanına 8 yığmaz."""
         con = _db()
         simdi_tr = datetime(2026, 12, 15, 14, 0, tzinfo=TR_TZ)
-        iki_saat_once = (simdi_tr - timedelta(hours=2)).astimezone(timezone.utc)
+        bir_saat_once = (simdi_tr - timedelta(hours=1)).astimezone(timezone.utc)
         _haber_ekle(
             con, hid=300, baslik="Önceki yayınlanmış tekil haber", puan=8,
-            durum="yayinlandi", son_dakika_flag=1, gonderim_utc=iki_saat_once,
+            durum="yayinlandi", son_dakika_flag=1, gonderim_utc=bir_saat_once,
         )
         h8 = _haber_ekle(con, hid=301, baslik="Apple yeni yapay zeka çipini tanıttı", puan=8, paylasim=8, kategori="teknoloji")
         h9 = _haber_ekle(con, hid=302, baslik="Merkez Bankası faiz kararını açıkladı", puan=9, paylasim=9, kategori="ekonomi")
@@ -230,7 +237,7 @@ class TestErisimOptimizasyonu(unittest.TestCase):
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
              patch.object(son_dakika, "_oto_hemen_yayinla", side_effect=lambda c, a, t, s, r: (hemen.append(t["id"]) or (True, 8201))), \
              patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append((t["id"], dakika)) or (True, "14:35", 8202))):
-            # 2 saat < 3.5 saat: rutin 8 bloklu
+            # 1 saat < 1.75 saat: rutin 8 bloklu
             isaret_erken, _ = son_dakika._oto_yayin_degerlendir(con, AYARLAR, [h8], {301: 3})
             self.assertEqual(isaret_erken, {})
             # 9+ aralığı aşar ama aynı turda yanına 8 yığmaz
@@ -239,9 +246,9 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             self.assertEqual(planli, [])
             self.assertNotIn(301, isaret_acil)
 
-        # 4 saat geçtiğinde rutin 8 artık geçmeli
-        dort_saat_sonra = simdi_tr + timedelta(hours=2)  # 300'den 4 saat sonra
-        with patch.object(son_dakika, "_tr_simdi", return_value=dort_saat_sonra), \
+        # 2 saat geçtiğinde (2.0 > 1.75) rutin 8 artık geçmeli
+        iki_saat_sonra = simdi_tr + timedelta(hours=1)  # 300'den 2 saat sonra
+        with patch.object(son_dakika, "_tr_simdi", return_value=iki_saat_sonra), \
              patch.object(slaytlar, "son_dakika_uret", return_value=self.slayt_sonuc), \
              patch.object(otomatik_onay, "otomatik_yayinlanabilir", return_value=(True, ["✓ ok"])), \
              patch.object(son_dakika, "_oto_zamanli_planla", side_effect=lambda c, a, t, s, r, dakika=30, mod_etiket="": (planli.append((t["id"], dakika)) or (True, "16:31", 8203))):
@@ -395,9 +402,9 @@ class TestErisimOptimizasyonu(unittest.TestCase):
 
     def test_video_suresi_sikilastirma_ve_reels_koruma_sozlesmesi(self):
         """Sıkı tempo (10-13 sn) ayarları, kısa CTA, 11 kelime özet ve IG REELS kanalı korunur."""
-        self.assertEqual(AYARLAR["genel"]["oto_gunluk_azami"], 4)
-        self.assertEqual(AYARLAR["genel"]["oto_acil_ek_pay"], 1)
-        self.assertEqual(AYARLAR["genel"]["oto_min_aralik_saat"], 2.5)
+        self.assertEqual(AYARLAR["genel"]["oto_gunluk_azami"], 6)
+        self.assertEqual(AYARLAR["genel"]["oto_acil_ek_pay"], 2)
+        self.assertEqual(AYARLAR["genel"]["oto_min_aralik_saat"], 1.75)
         self.assertEqual(AYARLAR["genel"]["oto_gece_baslangic_saat"], 1.5)
         self.assertTrue(AYARLAR["genel"]["oto_havuz_yedek_aktif"])
         self.assertEqual(AYARLAR["genel"]["oto_havuz_yedek_saat"], 4)
@@ -838,6 +845,12 @@ class TestErisimOptimizasyonu(unittest.TestCase):
             # İdempotence
             metin2 = caption.son_dakika_caption(dict(h, ig_caption=metin), [], AYARLAR)
             self.assertEqual(metin2.count(soru_tam), 1)
+
+    def test_merak_yikim_ve_lojman_reyting_sinyali(self):
+        """Esenyurt bina yıkımı ve kamu lojman kirası gibi merak/kıyas haberleri reyting sinyali alır."""
+        self.assertTrue(secim.reyting_cekimi_var_mi({"ig_baslik": "Esenyurt'ta 11 katlı bina yıkım sırasında D-100 yan yoluna çöktü"}))
+        self.assertTrue(secim.reyting_cekimi_var_mi({"ig_baslik": "Memur lojmanlarında 2027 kira tarifesi açıklandı"}))
+        self.assertTrue(secim.reyting_cekimi_var_mi({"ig_baslik": "YÖK verilerine göre eksi net yapan öğrenciler yerleşti"}))
 
 
 if __name__ == "__main__":

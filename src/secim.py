@@ -244,7 +244,9 @@ _REYTING_GUCLU_DESEN = re.compile(
     r"masterchef|survivor|ünlü|oyuncu|şarkıcı|fenomen|"
     r"tasfiye|fon\b|emekli|asgari ücret|akaryakıt|bedelli|kademeli|"
     r"kar tatili|sarı kod|turuncu kod|fırtına|kapatıl|yasaklan|iade|"
-    r"ceza kesil|palamut|hgs\b|yaya)",
+    r"ceza kesil|palamut|hgs\b|yaya|yıkım|çöktü|devril|faciası|facia|"
+    r"e-5\b|d-?100\b|hatalı yık|yanlış bina|lojman|kira tarif|eksi net|"
+    r"boş kağıt|dolandır|haciz)",
     re.IGNORECASE,
 )
 
